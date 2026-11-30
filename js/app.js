@@ -448,7 +448,7 @@ function vProdutos(){
     <div class="row"><button class="primary" data-a="novo-produto">+ Novo produto</button></div>
     <div class="prod-lista">${lista.map(p=>`<div class="prod-ro${p.status&&p.status!=="aprovado"?" st-"+esc(p.status):""}">
       <div class="row spread"><b>${esc(p.nome)}</b>${st[p.status]?`<span class="pill st-${esc(p.status)}">${st[p.status]}</span>`:""}</div>
-      <div class="note">${[p.tipo,p.industria,window.principiosTexto?window.principiosTexto(p.principios):"",p.formulacao&&window.formulacaoTexto?window.formulacaoTexto(p.formulacao):"",p.volume?"Vendido em "+p.volume:"","Dose em "+(p.unidade||"L")+"/ha"].filter(Boolean).map(esc).join(" · ")}</div>
+      <div class="note">${[p.tipo,p.industria,dec(p.embalagem)?"Embalagem maior "+fmtDose(dec(p.embalagem))+" "+(p.volume||uCompra(p.unidade)):"",window.principiosTexto?window.principiosTexto(p.principios):"",p.formulacao&&window.formulacaoTexto?window.formulacaoTexto(p.formulacao):"",p.volume?"Vendido em "+p.volume:"","Dose em "+(p.unidade||"L")+"/ha"].filter(Boolean).map(esc).join(" · ")}</div>
       ${p.status==="rejeitado"&&p.motivo?`<div class="note">Motivo: ${esc(p.motivo)}</div>`:""}
     </div>`).join("")||`<p class="note">Nenhum produto ainda.</p>`}</div>
     <p class="note">Produtos novos só entram nas recomendações depois de aprovados pelo administrador.</p>
@@ -499,11 +499,16 @@ async function salvarAjustes(){
 
 /* ---------- proposta ---------- */
 function propPastos(cid){ const ex=new Set(S.draft?.excluir||[]); return pastosDe(cid).map(p=>({p,inc:temRec(p)&&!ex.has(p.id)})); }
+// Embalagem maior do produto (L ou kg): cadastrada no produto ou da lista padrão. Volume arredondado para cima em embalagens inteiras.
+function embalagem(nome){ const p=S.produtos.find(x=>x.nome===nome); return dec(p?.embalagem)||window.embalagemPadrao(nome)||null; }
+function arredonda(vol,emb){ return emb&&vol>0?Math.ceil(vol/emb-1e-9)*emb:vol; }
+const fmtEmb = (emb,u) => `${fmtDose(emb)} ${u}`;
 function resumo(lista,pr){
   const prods={}; let total=0, ha=0;
   lista.forEach(p=>{ const a=+p.areaHa||0; ha+=a; total+=recCusto(p.rec,pr)*a;
     (p.rec?.itens||[]).filter(i=>i.produto&&dec(i.dose)).forEach(i=>{ const u=i.unidade||"L"; const k=i.produto+"|"+uCompra(u); const o=prods[k]||(prods[k]={produto:i.produto,unidade:uCompra(u),preco:dec(pr?.[i.produto])||0,volume:0}); o.volume+=doseHa(i,p.rec)*fator(u)*a; }); });
   const itens=Object.values(prods).sort((a,b)=>a.produto.localeCompare(b.produto,"pt"));
+  itens.forEach(i=>{ i.emb=embalagem(i.produto); i.volArr=arredonda(i.volume,i.emb); });
   return {itens,total,ha,medio:ha?total/ha:0};
 }
 function vProposta(){
@@ -514,7 +519,7 @@ function vProposta(){
   <div><button class="crumb" data-a="voltar-cliente-prop">← ${esc(c.nome||"Cliente")}</button></div>
   <div><div class="eyebrow">Proposta</div><h1>Recomendação técnica e proposta comercial</h1></div>
   <div class="money"><div><b>${inc.length}</b><span>pastos incluídos</span></div><div><b>${fmtHa(rs.ha)}</b><span>hectares</span></div><div><b>${brl(rs.medio)}</b><span>custo médio por ha</span></div><div><b>${brl(rs.total)}</b><span>investimento total</span></div><div><b>${volTot(rs.itens)}</b><span>volume total de produtos</span></div></div>
-  ${rs.itens.length?`<section class="card section"><div class="row spread"><h2>Preços e volumes</h2><span class="note">Informe o preço de cada produto uma vez; vale para todos os pastos</span></div><div class="plist">${rs.itens.map((i,k)=>`<div class="prow"><div class="pn"><b>${esc(i.produto)}</b><span class="mono">${fmtN(i.volume,1)} ${esc(i.unidade)}</span></div>
+  ${rs.itens.length?`<section class="card section"><div class="row spread"><h2>Preços e volumes</h2><span class="note">Informe o preço de cada produto uma vez; vale para todos os pastos</span></div><div class="plist">${rs.itens.map((i,k)=>`<div class="prow"><div class="pn"><b>${esc(i.produto)}</b><span class="mono">${fmtN(i.volume,1)} ${esc(i.unidade)}${i.emb?` → ${fmtN(i.volArr,i.volArr%1?1:0)} ${esc(i.unidade)}*`:""}</span>${i.emb?`<span class="note">${fmtN(Math.round(i.volArr/i.emb),0)} emb. de ${fmtEmb(i.emb,esc(i.unidade))}</span>`:""}</div>
       <label class="pz"><span>R$</span><input id="pz-${k}" class="mono" data-preco="${esc(i.produto)}" inputmode="decimal" value="${esc(pr[i.produto]??"")}" placeholder="0,00" aria-label="Preço de ${esc(i.produto)} por ${esc(i.unidade)}"><span>/${esc(i.unidade)}</span></label>
       <span class="pt mono">${brl(i.volume*i.preco)}</span></div>`).join("")}
     <div class="prow tot"><div class="pn"><b>Total</b><span class="mono">${volTot(rs.itens)}</span></div><span></span><span class="pt mono">${brl(rs.total)}</span></div></div>
@@ -592,9 +597,11 @@ function volumesPrevio(perfis){ const m={}; let falta=[];
   perfis.forEach((p,k)=>{ const ha=dec(p.ha)||0; const its=(p.rec?.itens||[]).filter(i=>i.produto&&dec(i.dose)); if(!its.length) return;
     if(!ha||semEstimativa(p.rec)){ falta.push((p.nome||"").trim()||`Perfil ${k+1}`); return; }
     its.forEach(i=>{ const u=uCompra(i.unidade||"L"), key=i.produto+"|"+u; (m[key]=m[key]||{produto:i.produto,unidade:u,volume:0}).volume+=doseHa(i,p.rec)*fator(i.unidade||"L")*ha; }); });
-  return {itens:Object.values(m).sort((a,b)=>a.produto.localeCompare(b.produto,"pt")),falta}; }
+  const itens=Object.values(m).sort((a,b)=>a.produto.localeCompare(b.produto,"pt")); itens.forEach(i=>{ i.emb=embalagem(i.produto); i.volArr=arredonda(i.volume,i.emb); });
+  return {itens,falta}; }
 function volumesHtml(){ const v=volumesPrevio(S.draft.perfis); if(!v.itens.length&&!v.falta.length) return "";
-  return `<h3 class="rs-sub">Volume total por produto</h3><div class="rs">${v.itens.map(i=>`<div class="rs-l rs-2"><span>${esc(i.produto)}</span><span class="mono">${fmtN(i.volume,1)} ${esc(i.unidade)}</span></div>`).join("")}</div>
+  return `<h3 class="rs-sub">Volume total por produto</h3><div class="rs">${v.itens.map(i=>`<div class="rs-l rs-2"><span>${esc(i.produto)}${i.emb?`<small class="note"> · emb. ${fmtEmb(i.emb,esc(i.unidade))}</small>`:""}</span><span class="mono">${i.emb?fmtN(i.volArr,i.volArr%1?1:0):fmtN(i.volume,1)} ${esc(i.unidade)}${i.emb?"*":""}</span></div>`).join("")}</div>
+    ${v.itens.some(i=>i.emb)?`<p class="note">* Arredondado para cima em embalagens inteiras.</p>`:""}
     ${v.falta.length?`<p class="note">Fora da soma (falta tamanho${v.falta.length&&S.draft.perfis.some(p=>semEstimativa(p.rec))?" ou bombas por ha":""}): ${esc(v.falta.join(", "))}.</p>`:""}`; }
 function previoTotHtml(){
   const d=S.draft, pr=d.precos, p=d.perfis[S.pi];
@@ -790,7 +797,9 @@ async function gerarPdfPrevio(){
     [["Validade da proposta",pv.validade],["Condição de pagamento",pv.pagamento]].filter(r=>r[1]).forEach(([k,v])=>para(`${k}: ${v}`,9.5));
     if(pv.obsCom) para(pv.obsCom,9.5);
     { const v=volumesPrevio(perfis); if(v.itens.length){ h2("Volume total por produto");
-        tabela({head:[["Produto",R("Volume total")]],body:v.itens.map(i=>[i.produto,R(`${fmtN(i.volume,1)} ${i.unidade}`)]),columnStyles:{1:{halign:"right",cellWidth:50}}});
+        const arr=v.itens.some(i=>i.emb);
+        tabela({head:[["Produto",R("Embalagem"),R(arr?"Volume total*":"Volume total")]],body:v.itens.map(i=>[i.produto,i.emb?fmtEmb(i.emb,i.unidade):"—",`${i.emb?fmtN(i.volArr,i.volArr%1?1:0):fmtN(i.volume,1)} ${i.unidade}${i.emb?"*":""}`]),columnStyles:{1:{halign:"right",cellWidth:30},2:{halign:"right",cellWidth:40}}});
+        if(arr) para("* Volumes arredondados para cima em embalagens inteiras (embalagem maior de cada produto).",7.8,MUT);
         if(v.falta.length) para("Fora da soma (sem tamanho ou sem bombas por ha): "+v.falta.join(", ")+".",8.5,MUT); } }
     if(pv.mostrarPrecos){ const ps=[]; perfis.forEach(p=>p.rec.itens.filter(i=>i.produto&&dec(i.dose)).forEach(i=>{ if(!ps.some(x=>x[0]===i.produto)) ps.push([i.produto,uCompra(i.unidade||"L"),dec(pr[i.produto])]); }));
       h2("Preço dos produtos");
@@ -1176,10 +1185,12 @@ async function gerarPdf(){
       foot:[["Total",{content:fmtHa(rs.ha),styles:{halign:"right"}},"",{content:brl(rs.medio),styles:{halign:"right"}},{content:brl(rs.total),styles:{halign:"right"}}]],
       columnStyles:{1:{halign:"right",cellWidth:19},2:{cellWidth:31},3:{halign:"right",cellWidth:27},4:{halign:"right",cellWidth:33}}});
     precisa(20); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text("Resumo de produtos",M,y+4); y+=7;
-    tabela({head:[["Produto","Volume total","Preço unitário","Total"]],
-      body:rs.itens.map(i=>[i.produto,`${fmtN(i.volume,1)} ${i.unidade}`,`${brl(i.preco)}/${i.unidade}`,brl(i.volume*i.preco)]),
-      foot:[["Total","","",{content:brl(rs.total),styles:{halign:"right"}}]],
-      columnStyles:{1:{halign:"right",cellWidth:30},2:{halign:"right",cellWidth:34},3:{halign:"right",cellWidth:34}}});
+    { const arr=rs.itens.some(i=>i.emb); const totArr=rs.itens.reduce((t,i)=>t+i.volArr*i.preco,0); const Rt=t=>({content:t,styles:{halign:"right"}});
+      tabela({head:[["Produto",Rt("Embalagem"),Rt(arr?"Volume total*":"Volume total"),Rt("Preço unitário"),Rt("Total")]],
+        body:rs.itens.map(i=>[i.produto,i.emb?fmtEmb(i.emb,i.unidade):"—",`${i.emb?fmtN(i.volArr,i.volArr%1?1:0):fmtN(i.volume,1)} ${i.unidade}${i.emb?"*":""}`,`${brl(i.preco)}/${i.unidade}`,brl(i.volArr*i.preco)]),
+        foot:[["Total","","","",Rt(brl(totArr))]],
+        columnStyles:{1:{halign:"right",cellWidth:24},2:{halign:"right",cellWidth:30},3:{halign:"right",cellWidth:32},4:{halign:"right",cellWidth:34}}});
+      if(arr) para("* Volumes arredondados para cima em embalagens inteiras (embalagem maior de cada produto). O total do resumo considera os volumes arredondados"+(Math.abs(totArr-rs.total)>0.005?`; o investimento calculado por hectare é ${brl(rs.total)}.`:"."),7.8,MUT); }
     const cond=[["Validade da proposta",d.validade],["Condição de pagamento",d.pagamento]].filter(r=>r[1]);
     if(cond.length||d.obsCom){ precisa(14); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text("Condições",M,y+4); y+=8;
       cond.forEach(([k,v])=>para(`${k}: ${v}`,9.5)); if(d.obsCom) para(d.obsCom,9.5); }

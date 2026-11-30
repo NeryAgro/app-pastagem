@@ -294,7 +294,8 @@
       }
     }
     async function receberProdutos() {
-      const { data, error } = await sb.from("produtos").select("id,nome,industria,principios,formulacao,volume,unidade,tipo,status,motivo");
+      let { data, error } = await sb.from("produtos").select("id,nome,industria,principios,formulacao,volume,unidade,tipo,status,motivo,embalagem");
+      if (error && /embalagem/i.test(error.message || "")) ({ data, error } = await sb.from("produtos").select("id,nome,industria,principios,formulacao,volume,unidade,tipo,status,motivo"));
       if (error) throw error;
       const ids = new Set();
       for (const r of data) {
@@ -371,9 +372,10 @@
   window.__enviarProduto = async (p) => {
     if (!navigator.onLine) throw new Error("Sem internet. Para enviar um produto novo é preciso estar conectado.");
     const linha = { id: window.produtoId(p.nome), nome: p.nome, industria: p.industria, principios: p.principios, formulacao: p.formulacao,
-      volume: p.volume, unidade: p.unidade, tipo: p.tipo, status: window.__souAdmin ? "aprovado" : "pendente", criado_por: usuario.id };
+      volume: p.volume, unidade: p.unidade, tipo: p.tipo, ...(p.embalagem ? { embalagem: p.embalagem } : {}), status: window.__souAdmin ? "aprovado" : "pendente", criado_por: usuario.id };
     if (window.__souAdmin) { linha.revisado_por = usuario.id; linha.revisado_em = new Date().toISOString(); }
-    const { error } = await sb.from("produtos").insert(linha);
+    let { error } = await sb.from("produtos").insert(linha);
+    if (error && /embalagem/i.test(error.message || "")) { delete linha.embalagem; ({ error } = await sb.from("produtos").insert(linha)); }
     if (error) throw new Error(traduz(error));
     await sync.receberProdutos().catch(() => {});
   };
@@ -452,7 +454,7 @@
     const card = (p) => `<div class="card section user-row" data-prod-card="${esc(p.id)}">
         <div class="row spread"><div><b>${esc(p.nome)}</b><br><span class="note">${esc([p.tipo, p.industria].filter(Boolean).join(" · "))}</span></div>
         <span class="pill st-${p.status === "aprovado" ? "ativo" : esc(p.status)}">${ST[p.status] || esc(p.status)}</span></div>
-        <p class="note">${esc([window.principiosTexto(p.principios), window.formulacaoTexto(p.formulacao), "Vendido em " + p.volume, "Dose em " + p.unidade + "/ha"].filter(Boolean).join(" · "))}${p.criado_por ? "<br>Enviado por " + esc(nomes[p.criado_por] || "usuário") + " em " + new Date(p.criado_em).toLocaleDateString("pt-BR") : ""}${p.motivo ? "<br>Motivo: " + esc(p.motivo) : ""}</p>
+        <p class="note">${esc([window.principiosTexto(p.principios), window.formulacaoTexto(p.formulacao), "Vendido em " + p.volume, p.embalagem ? "Embalagem maior " + String(p.embalagem).replace(".", ",") + " " + p.volume : "", "Dose em " + p.unidade + "/ha"].filter(Boolean).join(" · "))}${p.criado_por ? "<br>Enviado por " + esc(nomes[p.criado_por] || "usuário") + " em " + new Date(p.criado_em).toLocaleDateString("pt-BR") : ""}${p.motivo ? "<br>Motivo: " + esc(p.motivo) : ""}</p>
         <div class="row">
           ${p.status !== "aprovado" ? `<button class="primary" data-painel="prod-status" data-id="${esc(p.id)}" data-v="aprovado">Aprovar</button>` : ""}
           <button data-painel="prod-editar" data-id="${esc(p.id)}">Editar</button>
@@ -539,10 +541,11 @@
     const v = window.produtoFormLer(form);
     const u = card.querySelector('[data-pf="unidade"]'); if (u) v.unidade = u.value;
     const erro = window.produtoFormValidar(v); if (erro) { const m = card.querySelector(".auth-msg"); m.textContent = erro; m.classList.add("err"); return; }
-    const upd = { nome: v.nome, industria: v.industria, principios: v.principios, formulacao: v.formulacao, volume: v.volume, unidade: v.unidade, tipo: v.tipo };
+    const upd = { nome: v.nome, industria: v.industria, principios: v.principios, formulacao: v.formulacao, volume: v.volume, unidade: v.unidade, tipo: v.tipo, embalagem: v.embalagem };
     if (b.dataset.aprovar) Object.assign(upd, { status: "aprovado", motivo: null, revisado_por: usuario.id, revisado_em: new Date().toISOString() });
     b.disabled = true;
-    const { error } = await sb.from("produtos").update(upd).eq("id", b.dataset.id);
+    let { error } = await sb.from("produtos").update(upd).eq("id", b.dataset.id);
+    if (error && /embalagem/i.test(error.message || "")) { error = { message: "Para guardar a embalagem maior, rode antes o arquivo supabase/06-embalagens.sql no SQL Editor do Supabase." }; }
     if (error) { b.disabled = false; const m = card.querySelector(".auth-msg"); m.textContent = traduz(error); m.classList.add("err"); return; }
     await sync.receberProdutos().catch(() => {});
     abrirPainel();

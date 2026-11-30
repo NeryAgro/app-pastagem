@@ -17,6 +17,11 @@
       "Fluroxipir-meptílico", "Glifosato", "Halauxifeno-metílico", "Hexazinona", "Imazapir", "Metsulfurom-metílico",
       "Picloram", "Tebutiurom", "Triclopir-butotílico", "Óleo mineral"]
   };
+  // Embalagem maior (L ou kg) da lista do Nery (30/11/2026). O valor cadastrado no produto tem prioridade.
+  const chaveP = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const EMB = { disparoultras: 20, dominumxts: 10, garlon480br: 20, jaguarultras: 20, juvix: 10, navius: 0.5, padron: 20, padronherbicide: 20,
+    palaceultras: 20, panoramicultras: 20, planadorxts: 10, stopperxts: 10, tordonultras: 20, truenoxts: 10, truper: 20, truperherbicide: 20 };
+  window.embalagemPadrao = nome => EMB[chaveP(nome)] || null;
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(t)}</option>`;
   // Unidade da dose por hectare a partir de como o produto é vendido.
@@ -44,6 +49,7 @@
         <label class="f">Tipo de volume<select data-pf="volume">${L.volumes.map(v => opt(v[0], v[1], p.volume || "L")).join("")}</select></label>
         <label class="f">Tipo de produto<select data-pf="tipo">${L.tipos.map(x => opt(x, x, p.tipo || "Herbicida")).join("")}</select></label>
       </div>
+      <label class="f">Embalagem maior (em L ou kg, opcional)<input data-pf="embalagem" inputmode="decimal" value="${esc(p.embalagem != null ? String(p.embalagem).replace(".", ",") : "")}" placeholder="Ex.: 20"></label>
       <datalist id="dl-principios">${L.principios.map(x => `<option value="${esc(x)}">`).join("")}</datalist>
     </div>`;
   };
@@ -65,7 +71,8 @@
       nome: r.querySelector('[data-pf="pa-nome"]').value.trim(),
       conc: r.querySelector('[data-pf="pa-conc"]').value.trim()
     })).filter(x => x.nome);
-    const p = { nome: v("nome").trim(), industria: v("industria"), principios, formulacao: v("formulacao"), volume: v("volume") || "L", tipo: v("tipo") || "Herbicida" };
+    const emb = parseFloat(String(v("embalagem")).replace(",", "."));
+    const p = { nome: v("nome").trim(), industria: v("industria"), principios, formulacao: v("formulacao"), volume: v("volume") || "L", tipo: v("tipo") || "Herbicida", embalagem: emb > 0 ? emb : null };
     p.unidade = window.unidadeDose(p.volume, p.tipo);
     return p;
   };
