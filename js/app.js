@@ -382,7 +382,7 @@ function vAreas(){
   <div><button class="crumb" data-a="voltar-lista">← Clientes</button></div>
   <div class="row spread"><div><div class="eyebrow">Biblioteca</div><h1>Áreas (KML)</h1></div>
     <label class="btn file-btn primary" style="background:var(--accent);color:var(--accent-ink);border-color:var(--accent)">Importar KML/KMZ<input type="file" id="kml-lib" multiple></label></div>
-  <p class="note">Todo KML importado fica guardado aqui. No pasto, use “Escolher da biblioteca de áreas” para trazer a área com mapa e hectares.</p>
+  ${S.impBib?impBibHtml(cls):`<p class="note">Todo KML importado fica guardado aqui. No pasto, use “Escolher da biblioteca de áreas” para trazer a área com mapa e hectares.</p>`}
   ${S.biblio.length?`<div class="row"><button class="danger ${S.armed==="bib-todas"?"armed":""}" data-a="apagar-biblioteca" ${S.busy?"disabled":""}>${S.busy==="bib"?"Apagando…":S.armed==="bib-todas"?`Confirmar: apagar as ${S.biblio.length} áreas`:`Apagar todas as áreas da biblioteca (${S.biblio.length})`}</button>${S.armed==="bib-todas"?`<span class="note">Os pastos não são afetados: as áreas já colocadas em pastos continuam neles.</span>`:""}</div>`:""}
   ${S.biblio.length>4?`<input type="search" id="qa" placeholder="Buscar por nome, descrição, cliente ou fazenda" value="${esc(S.qa)}" aria-label="Buscar área">`:""}
   <div class="list">${lista.length?lista.map(a=>`<div class="card lib">${polySvg([a.poligono])}<div class="body">
@@ -396,6 +396,34 @@ function vAreas(){
     <div class="row"><span class="note">${esc(a.arquivo||"")}${a.criadoEm?" · importado em "+fmtDate(a.criadoEm.slice(0,10)):""}</span><button class="danger ${S.armed==="bib-"+a.id?"armed":""}" data-a="excluir-area" data-id="${a.id}" style="min-height:34px;padding:4px 10px;font-size:13px;margin-left:auto">${S.armed==="bib-"+a.id?"Confirmar exclusão":"Excluir"}</button></div>
   </div></div>`).join(""):`<div class="card empty"><b>${q?"Nenhuma área encontrada":"Nenhuma área guardada"}</b>${q?"Tente outro termo.":"Importe os KMLs exportados do Field Area Measure."}</div>`}</div>`;
 }
+// Dados das áreas importadas antes de guardar: nome (do KML), cliente (escrever ou escolher), fazenda e descrição (opcional).
+function impBibHtml(cls){ const m=S.impBib; const fazs=[...new Set([...S.biblio.map(a=>a.fazenda),...S.pastos.map(p=>p.fazenda)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,"pt"));
+  return `<section class="card section inline" id="imp-bib">
+    <h2>${m.itens.length} área${m.itens.length===1?"":"s"} no arquivo · preencha os dados</h2>
+    <div class="grid">
+      <label class="f">Cliente<input id="ib-cli" list="dl-ib-cli" value="${esc(m.cliente)}" placeholder="Escreva ou escolha um cliente" autocomplete="off"><datalist id="dl-ib-cli">${cls.map(c=>`<option value="${esc(c.nome)}">`).join("")}</datalist></label>
+      <label class="f">Fazenda<input id="ib-faz" list="dl-ib-faz" value="${esc(m.fazenda)}" placeholder="Ex.: Fazenda Montes Claros"><datalist id="dl-ib-faz">${fazs.map(f=>`<option value="${esc(f)}">`).join("")}</datalist></label>
+    </div>
+    <p class="note" id="ib-novo">${ibNovoTxt()}</p>
+    ${m.itens.map((i,k)=>`<div class="ib-area"><div class="hd"><b>Área ${k+1}</b><span class="mono">${fmtHa(i.areaHa)} ha</span></div>
+      <div class="grid"><label class="f">Nome<input id="ib-${k}-n" data-ib="${k}" data-k="nome" value="${esc(i.nome)}"></label>
+      <label class="f">Descrição (opcional)<input id="ib-${k}-d" data-ib="${k}" data-k="descricao" value="${esc(i.descricao)}"></label></div>
+      <span class="note">${esc(i.arquivo||"")}</span></div>`).join("")}
+    <div class="row"><button class="primary" data-a="guardar-imp-bib" ${S.busy?"disabled":""}>${S.busy?"Guardando…":`Guardar ${m.itens.length===1?"área":m.itens.length+" áreas"}`}</button><button class="ghost" data-a="cancelar-imp-bib">Cancelar</button></div>
+  </section>`; }
+function ibNovoTxt(){ const n=(S.impBib?.cliente||"").trim(); if(!n) return "Sem cliente, a área fica só na biblioteca. Você pode escolher o cliente depois.";
+  return S.clientes.some(c=>(c.nome||"").trim().toLowerCase()===n.toLowerCase())?"":`“${esc(n)}” ainda não é cliente. Ele será criado como novo cliente (levantamento completo).`; }
+function abrirImpBib(itens){ S.impBib={itens:itens.map(i=>({...i,nome:i.nome||"",descricao:i.descricao||""})),cliente:"",fazenda:""}; if(S.view.name!=="areas") go({name:"areas"}); else render(); document.getElementById("imp-bib")?.scrollIntoView({block:"start"}); }
+async function guardarImpBib(){ const m=S.impBib; if(!m) return; S.busy=true; render();
+  try{ let clienteId=""; const nomeC=m.cliente.trim();
+    if(nomeC){ const ex=S.clientes.find(c=>(c.nome||"").trim().toLowerCase()===nomeC.toLowerCase());
+      if(ex) clienteId=ex.id; else { const now=new Date().toISOString(); const ref=db.collection("clientes").doc(); const rel=relDe(null);
+        await ref.set({tipo:"completo",nome:nomeC,municipio:"",uf:"",contato:"",telefone:"",obs:"",rel:{empresa:rel.empresa,responsavel:rel.responsavel,telefone:rel.telefone,email:rel.email},criadoEm:now,atualizadoEm:now}); clienteId=ref.id; } }
+    const itens=m.itens.map(i=>({...i,nome:(i.nome||"").trim()||"Área sem nome",descricao:(i.descricao||"").trim()}));
+    const n=await guardarNaBiblioteca(itens,{clienteId,fazenda:m.fazenda.trim()}); S.impBib=null;
+    toast(n===itens.length?`${n} área${n===1?"":"s"} guardada${n===1?"":"s"} na biblioteca`:n?`${n} de ${itens.length} áreas guardadas. As outras já estavam na biblioteca.`:"Essas áreas já estavam na biblioteca");
+  }catch(e){ toast("Não foi possível guardar as áreas. Tente de novo."); }
+  S.busy=false; render(); }
 async function guardarNaBiblioteca(itens, extra={}){
   const ja=new Set(S.biblio.map(chaveArea)); let n=0; const now=new Date().toISOString();
   for(const i of itens){ if(ja.has(chaveArea(i))) continue; ja.add(chaveArea(i));
@@ -822,6 +850,9 @@ document.addEventListener("input", e=>{
   if(t.id==="qa"){ S.qa=t.value; render(); return; }
   if(t.id==="qp"){ S.qp=t.value; render(); return; }
   if(t.id==="qd"){ S.qd=t.value; render(); return; }
+  if(t.id==="ib-cli"&&S.impBib){ S.impBib.cliente=t.value; const el=document.getElementById("ib-novo"); if(el) el.innerHTML=ibNovoTxt(); return; }
+  if(t.id==="ib-faz"&&S.impBib){ S.impBib.fazenda=t.value; return; }
+  if(t.dataset.ib!=null&&S.impBib){ S.impBib.itens[+t.dataset.ib][t.dataset.k]=t.value; return; }
   if(t.id==="dn-novo") return;
   if(t.dataset.bib) return;
   if(t.id==="imp-faz"&&S.importing){ S.importing.fazenda=t.value; return; }
@@ -869,7 +900,7 @@ document.addEventListener("change", async e=>{
     const files=[...t.files]; t.value=""; if(!files.length) return;
     try{
       let itens=[]; for(const f of files){ (await readGeoFile(f)).forEach(i=>itens.push({...i,arquivo:f.name})); }
-      if(t.id==="kml-lib"){ const n=await guardarNaBiblioteca(itens); toast(n?`${n} área${n===1?"":"s"} guardada${n===1?"":"s"} na biblioteca`:"Essas áreas já estavam na biblioteca"); return; }
+      if(t.id==="kml-lib"){ abrirImpBib(itens); return; }
       guardarNaBiblioteca(itens, t.id==="kml-pasto"?{clienteId:S.draft.clienteId,fazenda:S.draft.fazenda||""}:{clienteId:S.view.id});
       if(t.id==="kml-cli"){ S.importing={itens,fazenda:"",nome:"",modo:"separado"}; render(); }
       else{ itens.forEach(i=>S.draft.areas.push({nome:i.nome,poligono:i.poligono,areaHa:i.areaHa,kml:i.arquivo})); somaAreas(); if(!S.draft.nome) S.draft.nome=itens[0].nome; S.dirty=true; render(); toast(itens.length>1?`${itens.length} áreas adicionadas (${fmtHa(itens.reduce((s,i)=>s+i.areaHa,0))} ha)`:`Área adicionada: ${fmtHa(itens[0].areaHa)} ha`); }
@@ -924,6 +955,8 @@ document.addEventListener("click", async e=>{
     case "exportar-backup": { try{ const dados=await window.__localdb._tudo(); delete dados._daninhas; const n=Object.values(dados).reduce((s,c)=>s+Object.keys(c).length,0);
         await downloads.save({filename:`backup-pasto-limpo-${today()}.json`,data:new Blob([JSON.stringify({app:"proposta-pasto-limpo",versao:1,exportadoEm:new Date().toISOString(),dados})],{type:"application/json"})}); toast(`Backup exportado (${n} registros)`); }catch(e){ toast("Não foi possível exportar o backup."); } break; }
     case "abrir-areas": go({name:"areas"}); break;
+    case "guardar-imp-bib": await guardarImpBib(); break;
+    case "cancelar-imp-bib": S.impBib=null; render(); break;
     case "toggle-picker": S.picker=!S.picker; S.qp=""; render(); break;
     case "usar-area": { const a=S.biblio.find(x=>x.id===b.dataset.id); if(a){ S.draft.areas.push({nome:a.nome,poligono:a.poligono,areaHa:a.areaHa,kml:a.arquivo||""}); somaAreas(); if(!S.draft.nome) S.draft.nome=a.nome; S.dirty=true; render(); toast(`${a.nome} adicionada: ${fmtHa(a.areaHa)} ha`); } break; }
     case "apagar-biblioteca": {
@@ -1229,7 +1262,7 @@ async function importarCompartilhados(){
     for(const r of reqs){ const resp=await c.match(r); const nome=decodeURIComponent(resp.headers.get("x-nome")||"arquivo");
       try{ const f=new File([await resp.blob()],nome); (await readGeoFile(f)).forEach(i=>itens.push({...i,arquivo:nome})); }catch(err){ erros.push(err.message); }
       await c.delete(r); }
-    if(itens.length){ const n=await guardarNaBiblioteca(itens); go({name:"areas"}); toast(n?`${n} área${n===1?"":"s"} recebida${n===1?"":"s"} e guardada${n===1?"":"s"} na biblioteca`:"Essas áreas já estavam na biblioteca"); }
+    if(itens.length){ abrirImpBib(itens); toast(`${itens.length} área${itens.length===1?"":"s"} recebida${itens.length===1?"":"s"}. Preencha os dados e toque em Guardar.`); }
     else if(erros.length) toast(erros[0]);
   }catch(e){ toast("Não consegui receber o arquivo compartilhado."); }
 }
