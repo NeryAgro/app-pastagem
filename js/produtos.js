@@ -20,7 +20,8 @@
   // Embalagem maior (L ou kg) da lista do Nery (30/11/2026). O valor cadastrado no produto tem prioridade.
   const chaveP = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
   const EMB = { disparoultras: 20, dominumxts: 10, garlon480br: 20, jaguarultras: 20, juvix: 10, navius: 0.5, padron: 20, padronherbicide: 20,
-    palaceultras: 20, panoramicultras: 20, planadorxts: 10, stopperxts: 10, tordonultras: 20, truenoxts: 10, truper: 20, truperherbicide: 20 };
+    palaceultras: 20, panoramicultras: 20, planadorxts: 10, stopperxts: 10, tordonultras: 20, truenoxts: 10, truper: 20, truperherbicide: 20,
+    tecnologiaultras: 20, tecnologiaxts: 10, oleomineral: 20, redutordeph: 1, redutorph: 1, metsulfuron: 1, metsulfurom: 1, metilsulfuron: 1, "24d": 20 };
   window.embalagemPadrao = nome => EMB[chaveP(nome)] || null;
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(t)}</option>`;
