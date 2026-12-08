@@ -734,6 +734,8 @@ async function gerarPdfPrevio(){
       else doc.text([cfg.empresa||"",linhaDir],W-M,12,{align:"right"}); doc.setDrawColor(...LINE); doc.setLineWidth(.3); doc.line(M,21,W-M,21); };
     const novaPagina=()=>{ doc.addPage(); header(); y=28; };
     const precisa=h=>{ if(y+h>280) novaPagina(); };
+    // mantém título + tabela juntos: se a tabela cabe numa página, só começa onde ela cabe inteira
+    const junto=(linhas,extra=0)=>{ const h=extra+9+(linhas+1)*8; precisa(h<=245?h:extra+40); };
     const h1=t=>{ precisa(16); doc.setFont("helvetica","bold"); doc.setFontSize(14); doc.setTextColor(...BLUE); doc.text(t,M,y+6); y+=11; };
     const h2=t=>{ precisa(12); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text(t,M,y+4); y+=7; };
     const para=(t,size=9.5,color=INK,style="normal")=>{ if(!t) return; doc.setFont("helvetica",style); doc.setFontSize(size); doc.setTextColor(...color);
@@ -782,8 +784,8 @@ async function gerarPdfPrevio(){
           if(im.cientifico){ doc.setFont("helvetica","italic"); doc.setFontSize(8); doc.setTextColor(...MUT); doc.text(doc.splitTextToSize(im.cientifico,fw)[0],x,y+fh+8.5); } });
         y+=ch+5; }
       if(sem.length) para((com.length?"Outras plantas daninhas citadas: ":"")+sem.join(", ")+".",9.5);
-      h2("Recomendação");
       const itens=rec.itens.filter(i=>i.produto&&dec(i.dose));
+      junto(itens.length+(pb&&nb?2:1)+(rec.obs?1:0)); h2("Recomendação");
       tabela({head:[["Produto",R(pb?`Dose por bomba de ${BOMBA} L`:"Dose por hectare")]],
         body:itens.map(i=>[i.produto,`${fmtDose(i.dose)} ${i.unidade||"L"}${pb?"":"/ha"}`]),
         foot:pb?[["Custo por bomba",R(brl(custoBomba(rec,pr)))]].concat(nb?[[`Custo por hectare (${fmtDose(nb)} bombas/ha)`,R(brl(recCusto(rec,pr))+"/ha")]]:[]):[["Custo por hectare",R(brl(recCusto(rec,pr))+"/ha")]],
@@ -792,8 +794,8 @@ async function gerarPdfPrevio(){
     }
 
     // condições: custo por ha de cada área
-    y+=4; precisa(70); h1(`${n+1}. Condições`);
-    h2("Total do orçamento");
+    y+=4; junto(rs.linhas.length+1,27+11); h1(`${n+1}. Condições`);
+    junto(rs.linhas.length+1,27); h2("Total do orçamento");
     caixas([["Área total",fmtHa(rs.ha)+" ha"],["Custo médio por hectare",rs.medio!=null&&rs.total!=null?brl(rs.medio)+"/ha":"—"],["Investimento total",totTxt,true]]);
     tabela({head:[["Perfil de área / pasto",R("Tamanho (ha)"),R("Custo por ha"),R("Total")]],
       body:rs.linhas.map(l=>[l.nome,l.ha?fmtHa(l.ha):"—",custoTxt(l.rec),R(l.total!=null?brl(l.total):"—")]),
@@ -803,13 +805,13 @@ async function gerarPdfPrevio(){
     para("Orçamento prévio, feito sem levantamento de campo. Doses e custos podem mudar depois da visita técnica.",8.5,MUT,"italic");
     [["Validade da proposta",pv.validade],["Condição de pagamento",pv.pagamento]].filter(r=>r[1]).forEach(([k,v])=>para(`${k}: ${v}`,9.5));
     if(pv.obsCom) para(pv.obsCom,9.5);
-    { const v=volumesPrevio(perfis); if(v.itens.length){ h2("Volume total por produto");
+    { const v=volumesPrevio(perfis); if(v.itens.length){ junto(v.itens.length+1); h2("Volume total por produto");
         const arr=v.itens.some(i=>i.emb);
         tabela({head:[["Produto",R("Embalagem"),R(arr?"Volume total*":"Volume total")]],body:v.itens.map(i=>[i.produto,i.emb?fmtEmb(i.emb,i.unidade):"—",`${i.emb?fmtN(i.volArr,i.volArr%1?1:0):fmtN(i.volume,1)} ${i.unidade}${i.emb?"*":""}`]),columnStyles:{1:{halign:"right",cellWidth:30},2:{halign:"right",cellWidth:40}}});
         if(arr) para("* Volumes arredondados para cima em embalagens inteiras (embalagem maior de cada produto).",7.8,MUT);
         if(v.falta.length) para("Fora da soma (sem tamanho ou sem bombas por ha): "+v.falta.join(", ")+".",8.5,MUT); } }
     if(pv.mostrarPrecos){ const ps=[]; perfis.forEach(p=>p.rec.itens.filter(i=>i.produto&&dec(i.dose)).forEach(i=>{ if(!ps.some(x=>x[0]===i.produto)) ps.push([i.produto,uCompra(i.unidade||"L"),dec(pr[i.produto])]); }));
-      h2("Preço dos produtos");
+      junto(ps.length); h2("Preço dos produtos");
       tabela({head:[["Produto",R("Preço")]],body:ps.map(([p,u,v])=>[p,v?`${brl(v)}/${u}`:"—"]),columnStyles:{1:{halign:"right",cellWidth:62}}}); }
     precisa(34); y+=14; doc.setDrawColor(...INK); doc.setLineWidth(.3); doc.line(M,y,M+75,y);
     doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(cfg.responsavel||"Responsável técnico",M,y+5);
@@ -1103,6 +1105,8 @@ async function gerarPdf(){
       else doc.text([cfg.empresa||"", `${c.nome||""} · Safra ${d.safra}`],W-M,12,{align:"right"}); doc.setDrawColor(...LINE); doc.setLineWidth(.3); doc.line(M,21,W-M,21); };
     const novaPagina=()=>{ doc.addPage(); header(); y=28; };
     const precisa=h=>{ if(y+h>280) novaPagina(); };
+    // mantém título + tabela juntos: se a tabela cabe numa página, só começa onde ela cabe inteira
+    const junto=(linhas,extra=0)=>{ const h=extra+9+(linhas+1)*8; precisa(h<=245?h:extra+40); };
     const h1=(t)=>{ precisa(16); doc.setFont("helvetica","bold"); doc.setFontSize(14); doc.setTextColor(...BLUE); doc.text(t,M,y+6); y+=11; };
     const para=(t,size=9.5,color=INK,style="normal")=>{ if(!t) return; doc.setFont("helvetica",style); doc.setFontSize(size); doc.setTextColor(...color);
       const ls=doc.splitTextToSize(String(t),CW); ls.forEach(l=>{ precisa(5); doc.text(l,M,y+4); y+=size*0.42+0.6; }); y+=1.5; };
@@ -1191,7 +1195,7 @@ async function gerarPdf(){
       body:lista.map(p=>[`${p.fazenda?p.fazenda+" - ":""}${p.nome}`,fmtHa(p.areaHa),[p.modalidade||"-",p.rec?.vazao?fmtDose(p.rec.vazao)+" L/ha":""].filter(Boolean).join(" · "),custoHaTxt(p.rec,pr),semEstimativa(p.rec)?"—":brl(recCusto(p.rec,pr)*(+p.areaHa||0))]),
       foot:[["Total",{content:fmtHa(rs.ha),styles:{halign:"right"}},"",{content:brl(rs.medio),styles:{halign:"right"}},{content:brl(rs.total),styles:{halign:"right"}}]],
       columnStyles:{1:{halign:"right",cellWidth:19},2:{cellWidth:31},3:{halign:"right",cellWidth:27},4:{halign:"right",cellWidth:33}}});
-    precisa(20); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text("Resumo de produtos",M,y+4); y+=7;
+    junto(rs.itens.length+2); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text("Resumo de produtos",M,y+4); y+=7;
     { const arr=rs.itens.some(i=>i.emb); const totArr=rs.itens.reduce((t,i)=>t+i.volArr*i.preco,0); const Rt=t=>({content:t,styles:{halign:"right"}});
       tabela({head:[["Produto",Rt("Embalagem"),Rt(arr?"Volume total*":"Volume total"),Rt("Preço unitário"),Rt("Total")]],
         body:rs.itens.map(i=>[i.produto,i.emb?fmtEmb(i.emb,i.unidade):"—",`${i.emb?fmtN(i.volArr,i.volArr%1?1:0):fmtN(i.volume,1)} ${i.unidade}${i.emb?"*":""}`,`${brl(i.preco)}/${i.unidade}`,brl(i.volArr*i.preco)]),
