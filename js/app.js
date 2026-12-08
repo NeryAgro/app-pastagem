@@ -567,20 +567,23 @@ function perfisSalvos(pv){
 }
 function resumoPrevio(pv){ const pr=pv?.precos||{}; const linhas=perfisSalvos(pv).map(p=>({nome:p.nome||"",ha:dec(p.ha)||0,custo:custoHaPrevio(p.rec,pr),rec:p.rec||{}}));
   const ok=linhas.filter(l=>l.custo!=null&&l.ha); const ha=linhas.reduce((s,l)=>s+l.ha,0);
-  const medio=ok.length?ok.reduce((s,l)=>s+l.ha*l.custo,0)/ok.reduce((s,l)=>s+l.ha,0):(linhas.length===1?linhas[0].custo:null);
-  return {linhas,ha,medio}; }
+  linhas.forEach(l=>{ l.total=l.custo!=null&&l.ha?l.custo*l.ha:null; });
+  const haOk=ok.reduce((s,l)=>s+l.ha,0), total=ok.length?ok.reduce((s,l)=>s+l.total,0):null;
+  const medio=ok.length?total/haOk:(linhas.length===1?linhas[0].custo:null);
+  const fora=linhas.filter(l=>temRecPrevio(l.rec)&&l.total==null).map((l,i)=>l.nome||`Perfil ${linhas.indexOf(l)+1}`);
+  return {linhas,ha,haOk,total,medio,fora}; }
 function previoItem(c){
   const pv=c.previo||{}, rs=resumoPrevio(pv); const nomes=rs.linhas.map(l=>l.nome).filter(Boolean);
   return `<button class="card item" data-a="abrir-cliente" data-id="${c.id}">
     <span class="t">${esc(c.nome||"Sem nome")}</span>
     <span class="n">${rs.medio!=null?brl(rs.medio)+"<small>/ha</small>":"—"}</span>
-    <span class="s">${esc([c.municipio,c.uf].filter(Boolean).join(" / ")||"Município não informado")} · ${rs.linhas.length} perfi${rs.linhas.length===1?"l":"s"}${rs.ha?` · ${fmtHa(rs.ha)} ha`:""}${nomes.length?" · "+esc(nomes.join(", ")):""}</span>
+    <span class="s">${esc([c.municipio,c.uf].filter(Boolean).join(" / ")||"Município não informado")} · ${rs.linhas.length} perfi${rs.linhas.length===1?"l":"s"}${rs.ha?` · ${fmtHa(rs.ha)} ha`:""}${rs.total!=null?` · total ${brl(rs.total)}`:""}${nomes.length?" · "+esc(nomes.join(", ")):""}</span>
     <span class="chips"><span class="chip prev">Orçamento prévio</span>${rs.linhas.some(l=>temRecPrevio(l.rec))?"":`<span class="chip warn">Sem produtos</span>`}${pv.data?`<span class="chip">${fmtDate(pv.data)}</span>`:""}</span>
   </button>`;
 }
 function previoCta(id){
   const c=cliente(id)||{}, rs=resumoPrevio(c.previo);
-  return `<section class="card prop-cta"><div class="money"><div><b>${rs.linhas.length}</b><span>perfi${rs.linhas.length===1?"l":"s"} de área</span></div><div><b>${fmtHa(rs.ha)}</b><span>hectares</span></div><div><b>${rs.medio!=null?brl(rs.medio)+"/ha":"Sem preços"}</b><span>custo${rs.linhas.length>1?" médio":""}</span></div></div><button class="primary" data-a="abrir-previo" data-id="${id}">${c.previo?"Abrir orçamento prévio":"Montar orçamento prévio"}</button></section>`;
+  return `<section class="card prop-cta"><div class="money"><div><b>${rs.linhas.length}</b><span>perfi${rs.linhas.length===1?"l":"s"} de área</span></div><div><b>${fmtHa(rs.ha)}</b><span>hectares</span></div><div><b>${rs.total!=null?brl(rs.total):"—"}</b><span>investimento total</span></div><div><b>${rs.medio!=null?brl(rs.medio)+"/ha":"Sem preços"}</b><span>custo${rs.linhas.length>1?" médio":""} por ha</span></div></div><button class="primary" data-a="abrir-previo" data-id="${id}">${c.previo?"Abrir orçamento prévio":"Montar orçamento prévio"}</button></section>`;
 }
 const novoPerfil = () => ({nome:"",ha:"",modalidade:"",daninhas:[],rec:{itens:[{produto:"",dose:"",unidade:"L"}],obs:"",expectativa:"",vazao:"",porBomba:false,bombasHa:""}});
 function ativarPerfil(i){ const d=S.draft; if(!d.perfis.length) d.perfis.push(novoPerfil()); S.pi=Math.max(0,Math.min(i,d.perfis.length-1)); const p=d.perfis[S.pi];
@@ -611,12 +614,13 @@ function previoTotHtml(){
   return `<div><b>${brl(recCusto(d.rec,pr))}</b><span>custo por hectare${p?.nome?" · "+esc(p.nome):""}</span></div>`;
 }
 function prodsPrevio(){ const m={}; S.draft.perfis.forEach(p=>(p.rec.itens||[]).filter(i=>i.produto).forEach(i=>{ m[i.produto]=uCompra(i.unidade||"L"); })); return Object.entries(m).map(([produto,unidade])=>({produto,unidade})); }
-function resumoHtml(){ const d=S.draft, pr=d.precos; const ls=d.perfis.map(p=>({nome:p.nome,ha:dec(p.ha)||0,custo:custoHaPrevio(p.rec,pr),rec:p.rec}));
-  const ok=ls.filter(l=>l.custo!=null&&l.ha), tha=ls.reduce((s,l)=>s+l.ha,0), med=ok.length?ok.reduce((s,l)=>s+l.ha*l.custo,0)/ok.reduce((s,l)=>s+l.ha,0):null;
+function resumoHtml(){ const d=S.draft, pr=d.precos; const rs=resumoPrevio({perfis:d.perfis.map(p=>({...p,rec:p.rec||{itens:[]}})),precos:pr}); const ls=rs.linhas;
   const cx=l=>l.custo!=null?brl(l.custo)+"/ha":semEstimativa(l.rec)&&temPreco(pr)?brl(custoBomba(l.rec,pr))+"/bomba":"—";
-  return `<div class="rs"><div class="rs-h"><span>Perfil de área / pasto</span><span>Tamanho</span><span>Custo por ha</span></div>
-    ${ls.map((l,i)=>`<div class="rs-l"><span>${esc(l.nome||`Perfil ${i+1}`)}</span><span class="mono">${l.ha?fmtHa(l.ha)+" ha":"—"}</span><span class="mono">${cx(l)}</span></div>`).join("")}
-    ${ls.length>1?`<div class="rs-l rs-t"><span>Total</span><span class="mono">${fmtHa(tha)} ha</span><span class="mono">${med!=null?brl(med)+"/ha":"—"}${med!=null?"<small>média</small>":""}</span></div>`:""}</div>`; }
+  return `<div class="money pv-tot"><div><b>${rs.total!=null?brl(rs.total):"—"}</b><span>investimento total</span></div><div><b>${rs.medio!=null&&rs.total!=null?brl(rs.medio)+"/ha":"—"}</b><span>custo médio por ha${rs.haOk?` (${fmtHa(rs.haOk)} ha)`:""}</span></div></div>
+    ${!temPreco(pr)?`<p class="note">Informe os preços para calcular o total.</p>`:rs.fora.length?`<p class="note">Fora do total (falta tamanho${d.perfis.some(p=>semEstimativa(p.rec))?" ou bombas por ha":""}): ${esc(rs.fora.join(", "))}.</p>`:""}
+    <div class="rs"><div class="rs-h rs-4"><span>Perfil de área / pasto</span><span>Tamanho</span><span>Custo por ha</span><span>Total</span></div>
+    ${ls.map((l,i)=>`<div class="rs-l rs-4"><span>${esc(l.nome||`Perfil ${i+1}`)}</span><span class="mono">${l.ha?fmtHa(l.ha)+" ha":"—"}</span><span class="mono">${cx(l)}</span><span class="mono">${l.total!=null?brl(l.total):"—"}</span></div>`).join("")}
+    <div class="rs-l rs-t rs-4"><span>Total</span><span class="mono">${fmtHa(rs.ha)} ha</span><span class="mono">${rs.medio!=null&&rs.total!=null?brl(rs.medio)+"/ha":"—"}${rs.total!=null&&ls.length>1?"<small>média</small>":""}</span><span class="mono">${rs.total!=null?brl(rs.total):"—"}</span></div></div>`; }
 function updPrevio(){ const d=S.draft, pr=d.precos;
   d.rec.itens.forEach((r,i)=>{ const el=document.getElementById(`r-${i}-c`); if(el) el.textContent=temPreco(pr)?brl(custoItem(r,pr))+(d.rec.porBomba?"/bomba":"/ha"):""; });
   const t=document.getElementById("rec-tot"); if(t) t.innerHTML=previoTotHtml();
@@ -684,7 +688,7 @@ function vPrevio(){
   </section>
 
   <section class="card section">
-    <h2>Custo por hectare de cada área</h2>
+    <h2>Total do orçamento</h2>
     <div id="pv-resumo">${resumoHtml()}${volumesHtml()}</div>
   </section>
 
@@ -753,8 +757,9 @@ async function gerarPdfPrevio(){
     const info=[["Cliente",c.nome||""],["Município",[c.municipio,c.uf].filter(Boolean).join(" / ")||"-"],["Safra",pv.safra||"-"],["Data",fmtDate(pv.data)||"-"],["Distribuidor",cfg.empresa||"-"],["Responsável técnico",cfg.responsavel||"-"]];
     doc.setFontSize(10); info.forEach(([k,v])=>{ doc.setFont("helvetica","normal"); doc.setTextColor(...MUT); doc.text(k,M,y+4); doc.setFont("helvetica","bold"); doc.setTextColor(...INK); doc.text(String(v),M+42,y+4); y+=6.5; });
     y+=4;
-    if(perfis.length===1) caixas([["Área",rs.ha?fmtHa(rs.ha)+" ha":"-"],["Custo por hectare",custoTxt(perfis[0].rec),true]]);
-    else caixas([["Perfis de área",String(perfis.length)],["Área total",fmtHa(rs.ha)+" ha"],["Custo médio por hectare",rs.medio!=null?brl(rs.medio)+"/ha":"—",true]]);
+    const totTxt=rs.total!=null?brl(rs.total):"—";
+    if(perfis.length===1) caixas([["Área",rs.ha?fmtHa(rs.ha)+" ha":"-"],["Custo por hectare",custoTxt(perfis[0].rec)],["Investimento total",totTxt,true]]);
+    else caixas([["Área total",fmtHa(rs.ha)+" ha"],["Custo médio por hectare",rs.medio!=null?brl(rs.medio)+"/ha":"—"],["Investimento total",totTxt,true]]);
     if(pv.obsTec){ h1("Considerações técnicas"); para(pv.obsTec); }
 
     // um bloco por perfil
@@ -788,11 +793,13 @@ async function gerarPdfPrevio(){
 
     // condições: custo por ha de cada área
     y+=4; precisa(70); h1(`${n+1}. Condições`);
-    h2("Custo por hectare de cada área");
-    tabela({head:[["Perfil de área / pasto",R("Tamanho (ha)"),R("Custo por ha")]],
-      body:perfis.map(p=>[p.nome,p.ha?fmtHa(p.ha):"—",custoTxt(p.rec)]),
-      foot:perfis.length>1?[["Total",R(fmtHa(rs.ha)),R(rs.medio!=null?brl(rs.medio)+"/ha (média)":"—")]]:undefined,
-      columnStyles:{1:{halign:"right",cellWidth:34},2:{halign:"right",cellWidth:50}}});
+    h2("Total do orçamento");
+    caixas([["Área total",fmtHa(rs.ha)+" ha"],["Custo médio por hectare",rs.medio!=null&&rs.total!=null?brl(rs.medio)+"/ha":"—"],["Investimento total",totTxt,true]]);
+    tabela({head:[["Perfil de área / pasto",R("Tamanho (ha)"),R("Custo por ha"),R("Total")]],
+      body:rs.linhas.map(l=>[l.nome,l.ha?fmtHa(l.ha):"—",custoTxt(l.rec),R(l.total!=null?brl(l.total):"—")]),
+      foot:[["Total",R(fmtHa(rs.ha)),R(rs.medio!=null&&rs.total!=null?brl(rs.medio)+"/ha"+(perfis.length>1?" (média)":""):"—"),R(totTxt)]],
+      columnStyles:{1:{halign:"right",cellWidth:28},2:{halign:"right",cellWidth:42},3:{halign:"right",cellWidth:40}}});
+    if(rs.fora.length) para("Fora do total (sem tamanho ou sem bombas por ha): "+rs.fora.join(", ")+".",8.5,MUT);
     para("Orçamento prévio, feito sem levantamento de campo. Doses e custos podem mudar depois da visita técnica.",8.5,MUT,"italic");
     [["Validade da proposta",pv.validade],["Condição de pagamento",pv.pagamento]].filter(r=>r[1]).forEach(([k,v])=>para(`${k}: ${v}`,9.5));
     if(pv.obsCom) para(pv.obsCom,9.5);
@@ -816,7 +823,7 @@ async function gerarPdfPrevio(){
 
     const nome=`Orcamento_previo_${(c.nome||"cliente").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Za-z0-9]+/g,"_")}_${(pv.safra||"").replace(/\D+/g,"-")}.pdf`;
     const blob=doc.output("blob"); S.lastPdf={nome,blob};
-    try{ if(window.__guardarPdf) window.__guardarPdf({blob,nome,clienteId:S.view.id,clienteNome:c.nome||"",safra:pv.safra||"",tipo:"previo",pastos:perfis.length,areaHa:+rs.ha.toFixed(2),total:0,custoHa:rs.medio!=null?+rs.medio.toFixed(2):null}); }catch(e){ console.warn(e); }
+    try{ if(window.__guardarPdf) window.__guardarPdf({blob,nome,clienteId:S.view.id,clienteNome:c.nome||"",safra:pv.safra||"",tipo:"previo",pastos:perfis.length,areaHa:+rs.ha.toFixed(2),total:rs.total!=null?+rs.total.toFixed(2):0,custoHa:rs.medio!=null?+rs.medio.toFixed(2):null}); }catch(e){ console.warn(e); }
     if(!downloads){ toast("Download não disponível nesta visualização."); return; }
     S.gerando="Confirme o download…"; bar();
     try{ await downloads.save({filename:nome,data:blob}); toast("PDF salvo"); }

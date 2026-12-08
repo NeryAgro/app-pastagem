@@ -244,3 +244,8 @@ h3.rs-sub{font-family:var(--f-display);font-size:15px;margin:16px 0 0}
 .ib-area{display:flex;flex-direction:column;gap:6px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg)}
 .ib-area .hd{display:flex;justify-content:space-between;gap:8px}
 #ib-novo:empty{display:none}
+.rs-4{grid-template-columns:repeat(3,minmax(0,1fr));gap:2px 8px;font-size:13.5px}
+.rs-4>span:first-child{grid-column:1/-1;text-align:left;font-weight:600}
+.rs-h.rs-4>span:first-child{display:none}
+.rs-4 span:last-child{min-width:0}
+.pv-tot{margin-bottom:10px}
