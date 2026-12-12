@@ -145,6 +145,7 @@ function go(view){
   S.pending=null; S.dirty=false; S.armed=null; S.importing=null; S.picker=false;
   if(view.name==="cliente"){ const c=view.id?cliente(view.id):null; S.draft=c?clone(c):{tipo:"",nome:"",municipio:"",uf:"",contato:"",telefone:"",tecnico:"",obs:""}; if(c&&!c.tipo) S.draft.tipo="completo"; S.draft.rel=relDe(c); }
   if(view.name==="previo"){ draftPrevio(cliente(view.id)||{id:view.id}); }
+  if(view.name==="acomp"){ draftAcomp(cliente(view.id)||{id:view.id}); }
   if(view.name==="pasto"){ const p=view.id?S.pastos.find(x=>x.id===view.id):null; S.draft=p?clone(p):{clienteId:view.clienteId,fazenda:view.fazenda||"",nome:"",areaHa:"",capim:"",condicao:"",modalidade:"",daninhas:[{nome:"",classe:"",estagio:"",infestacao:""}],riscoGC:"",riscoGCNota:"",rocada:"",rocadaNota:"",fotos:[],poligono:null,kml:"",obs:"",dataVisita:today()}; }
   if(view.name==="pasto"){ S.draft.daninhas=S.draft.daninhas||[]; S.draft.fotos=S.draft.fotos||[]; if(!S.draft.daninhas.length) S.draft.daninhas.push({nome:"",classe:"",estagio:"",infestacao:""}); if(typeof S.draft.areaHa==="number") S.draft.areaHa=String(S.draft.areaHa).replace(".",","); S.draft.areas=clone(areasDe(S.draft)); delete S.draft.poligono; delete S.draft.kml; if(MOD_ANTIGA[S.draft.modalidade]) S.draft.modalidade=MOD_ANTIGA[S.draft.modalidade]; }
   if(view.name==="pasto"){ S.dnCat=false; S.qd=""; const r=S.draft.rec||{}; S.draft.rec={itens:(r.itens||[]).map(i=>({produto:i.produto,produtoId:i.produtoId||"",unidade:i.unidade||"L",dose:decStr(i.dose)})),obs:r.obs||"",expectativa:r.expectativa||"",vazao:decStr(r.vazao),porBomba:!!r.porBomba,bombasHa:decStr(r.bombasHa)};
@@ -161,14 +162,15 @@ function go(view){
 function vLista(){
   const q=S.q.trim().toLowerCase();
   const tipoDe=c=>c.tipo==="previo"?"previo":"completo"; const nPrev=S.clientes.filter(c=>tipoDe(c)==="previo").length;
-  const list=S.clientes.filter(c=>S.aba==="todos"||tipoDe(c)===S.aba).filter(c=>!q||[c.nome,c.municipio].join(" ").toLowerCase().includes(q)).sort((a,b)=>(a.nome||"").localeCompare(b.nome||"","pt"));
+  const list=S.clientes.filter(c=>S.aba==="todos"||tipoDe(c)===S.aba||(S.aba==="acomp"&&fontesAcomp(c).length)).filter(c=>!q||[c.nome,c.municipio].join(" ").toLowerCase().includes(q)).sort((a,b)=>(a.nome||"").localeCompare(b.nome||"","pt"));
   const ready=S.loaded.c&&S.loaded.p;
   return `
-  <div class="row spread"><div><div class="eyebrow">Clientes</div><h1>${S.aba==="previo"?"Orçamentos prévios":S.aba==="completo"?"Levantamentos de campo":"Levantamentos e orçamentos"}</h1></div>
+  <div class="row spread"><div><div class="eyebrow">Clientes</div><h1>${S.aba==="acomp"?"Fichas de aplicação":S.aba==="previo"?"Orçamentos prévios":S.aba==="completo"?"Levantamentos de campo":"Levantamentos e orçamentos"}</h1></div>
     <button class="primary" data-a="novo-cliente">+ Novo cliente</button></div>
-  <div class="seg tabs" role="tablist">${[["todos","Todos"],["completo","Levantamentos"],["previo","Orçamento prévio"]].map(([k,t])=>`<button type="button" role="tab" data-a="aba-lista" data-v="${k}" aria-pressed="${S.aba===k}">${t}</button>`).join("")}</div>
+  <div class="seg tabs" role="tablist">${[["todos","Todos"],["completo","Levantamentos"],["previo","Orçamento prévio"],["acomp","Acompanhamento a campo"]].map(([k,t])=>`<button type="button" role="tab" data-a="aba-lista" data-v="${k}" aria-pressed="${S.aba===k}">${t}</button>`).join("")}</div>
   ${S.clientes.length>4?`<input type="search" id="q" placeholder="Buscar cliente ou município" value="${esc(S.q)}" aria-label="Buscar cliente">`:""}
   <div class="list">${!ready?`<div class="card empty"><b>Carregando…</b></div>`:list.length?list.map(c=>{
+    if(S.aba==="acomp") return acompItem(c);
     if(tipoDe(c)==="previo") return previoItem(c);
     const ps=pastosDe(c.id); const ha=ps.reduce((s,p)=>s+(+p.areaHa||0),0); const faz=new Set(ps.map(p=>p.fazenda).filter(Boolean)).size;
     const pend=ps.filter(p=>!p.capim||!(p.daninhas||[]).some(d=>d.nome&&d.estagio)).length;
@@ -177,7 +179,7 @@ function vLista(){
       <span class="n">${fmtHa(ha)}<small>ha</small></span>
       <span class="s">${esc([c.municipio,c.uf].filter(Boolean).join(" / ")||"Município não informado")} · ${faz} fazenda${faz===1?"":"s"} · ${ps.length} pasto${ps.length===1?"":"s"}</span>
       ${pend?`<span class="chips"><span class="chip warn">${pend} pasto${pend===1?"":"s"} com levantamento incompleto</span></span>`:""}
-    </button>`;}).join(""):`<div class="card empty"><b>${q?"Nenhum cliente encontrado":S.aba==="previo"?"Nenhum orçamento prévio ainda":"Nenhum cliente ainda"}</b>${q?"Tente outro nome.":S.aba==="previo"?"Toque em “Novo cliente” e escolha “Orçamento prévio”.":"Toque em “Novo cliente” para começar o primeiro levantamento."}</div>`}</div>`;
+    </button>`;}).join(""):`<div class="card empty"><b>${q?"Nenhum cliente encontrado":S.aba==="acomp"?"Nenhum cliente com recomendação":S.aba==="previo"?"Nenhum orçamento prévio ainda":"Nenhum cliente ainda"}</b>${q?"Tente outro nome.":S.aba==="acomp"?"A ficha de campo usa os pastos e as doses da recomendação. Preencha a recomendação de um levantamento ou orçamento prévio.":S.aba==="previo"?"Toque em “Novo cliente” e escolha “Orçamento prévio”.":"Toque em “Novo cliente” para começar o primeiro levantamento."}</div>`}</div>`;
 }
 
 function relDe(c){ const b=(c&&c.rel)||{empresa:"",...S.config}; return {empresa:b.empresa||"",responsavel:b.responsavel||"",telefone:b.telefone||"",email:b.email||"",logo:S.config.logo||"",logoW:S.config.logoW||0,logoH:S.config.logoH||0}; }
@@ -217,6 +219,7 @@ function vCliente(){
   </section>
   ${!isNew&&d.tipo==="previo"?previoCta(S.view.id):""}
   ${isNew||d.tipo==="previo"?"":(()=>{const ps2=pastosDe(S.view.id); const pr=precosDe(S.view.id); const rs=resumo(ps2.filter(temRec),pr); return `<section class="card prop-cta"><div class="money"><div><b>${ps2.filter(temRec).length} de ${ps2.length}</b><span>pastos com recomendação</span></div><div><b>${temPreco(pr)?brl(rs.total):"Sem preços"}</b><span>investimento</span></div></div><button class="primary" data-a="abrir-proposta" data-id="${S.view.id}">Proposta e PDF</button></section>`})()}
+  ${!isNew?acompCta(S.view.id):""}
   ${isNew?`<p class="note">${d.tipo==="previo"?"Depois de criar o cliente você monta o orçamento: plantas daninhas, produtos e doses. Sem pastos e sem KML.":d.tipo==="completo"?"Depois de criar o cliente você cadastra os pastos, um a um ou importando o KML do Field Area Measure.":"Escolha acima se é um levantamento completo ou um orçamento prévio."}</p>`:d.tipo==="previo"?"":`
   <div class="row spread"><div class="tot"><div><b>${ps.length}</b><span>pastos</span></div><div><b>${fmtHa(ha)}</b><span>hectares</span></div><div><b>${fazendas.filter(f=>f!=="Sem fazenda").length}</b><span>fazendas</span></div></div>
     <div class="row"><label class="btn file-btn">Importar KML/KMZ<input type="file" id="kml-cli" multiple></label>
@@ -834,6 +837,237 @@ async function gerarPdfPrevio(){
   finally{ S.gerando=null; bar(); }
 }
 
+/* ---------- acompanhamento a campo (ficha de aplicação) ---------- */
+// Reaproveita os pastos (ou perfis do orçamento prévio) com recomendação do cliente.
+// Calcula calda, nº de tanques/caldas, dose por tanque, volume previsto por pasto e a ordem de mistura pela formulação.
+// Fica em cliente.acomp. Gera uma ficha em PDF para imprimir e anotar a campo.
+const EQUIP = ["Drone","Trator","Avião","Costal"];
+const EQ_INFO = {
+  Drone:{tanque:"Volume do misturador (L)",dica:"Misture de 200 a 300 L por vez",padrao:"250",un:"calda",Un:"Calda",oper:"Piloto"},
+  Trator:{tanque:"Capacidade do tanque (L)",dica:"Volume útil do tanque do pulverizador",padrao:"",un:"bomba",Un:"Bomba",oper:"Operador"},
+  "Avião":{tanque:"Volume do hopper (L)",dica:"Volume de calda por carregamento",padrao:"",un:"carga",Un:"Carga",oper:"Piloto"},
+  Costal:{tanque:"Volume da bomba costal (L)",dica:"Normalmente 20 L",padrao:"20",un:"bomba",Un:"Bomba",oper:"Aplicador"}
+};
+const CONDICOES = [["Temperatura","< 30 °C"],["Umidade relativa","> 60%"],["Vento","2 a 10 km/h"],["pH da calda","4,0 a 5,5"]];
+const SEQ_CALDA = [[1,"Água"],[2,"Condicionadores de pH de calda"],[3,"Doses inferiores a 100 g (WG)"],[4,"Sacos hidrossolúveis (WSB)"],[5,"Grânulos dispersíveis (WG)"],[6,"Pós solúveis em água (PS)"],[7,"Pós molháveis (WP)"],[8,"Suspensão concentrada (SC)"],[9,"Suspo-emulsão (SE)"],[10,"Emulsão óleo em água (EW)"],[11,"Emulsão de água em óleo (EO)"],[12,"Concentrado emulsionável (CE)"],[13,"Solução concentrada (SL)"],[14,"Outros adjuvantes e óleos"]];
+const POS_FORM = {WSB:4,SG:5,WG:5,SP:6,PS:6,WP:7,SC:8,CS:8,ZC:8,SE:9,OD:9,EW:10,EO:11,EC:12,CE:12,ME:12,DC:12,SL:13,AL:13};
+const ehPh = n => /\bph\b|redutor|condicionador|acidificante/i.test(n||"");
+const ehAdj = n => { const p=S.produtos.find(x=>x.nome===n); return /óleo|oleo|adjuvante|espalhante|surfactante|silicone|penetrante/i.test(n||"")||(p?.tipo==="Adjuvante"&&!ehPh(n)); };
+function formDe(nome,ac){ const o=(ac||S.draft)?.form?.[nome]; if(o) return o; const p=S.produtos.find(x=>x.nome===nome); return p?.formulacao||window.formulacaoPadrao?.(nome)||""; }
+// posição na sequência de preparo da calda (1–14); g = gramas por tanque (para WG abaixo de 100 g)
+function posMistura(nome,form,g){ if(ehPh(nome)) return 2; if(ehAdj(nome)) return 14; if(form==="WG"&&g!=null&&g<100) return 3; return POS_FORM[form]||13.5; }
+const nomeForm = f => f==="EC"?"CE":f==="SP"?"PS":f;
+const formTxt = i => ehPh(i.produto)?"pH":ehAdj(i.produto)?"ADJ":(nomeForm(i.form)||"?");
+function fontesAcomp(c){
+  if(!c) return [];
+  if(c.tipo==="previo") return perfisSalvos(c.previo).map((p,i)=>({key:"perfil-"+i,nome:p.nome||`Perfil ${i+1}`,fazenda:"",ha:dec(p.ha)||0,rec:p.rec||{},modalidade:p.modalidade||""})).filter(f=>temRecPrevio(f.rec));
+  return pastosDe(c.id).filter(temRec).map(p=>({key:p.id,nome:p.nome||"Pasto",fazenda:p.fazenda||"",ha:+p.areaHa||0,rec:p.rec||{},modalidade:p.modalidade||""}));
+}
+function equipDe(fs){ const m=fs.map(f=>f.modalidade).join(" "); return /drone/i.test(m)?"Drone":/trator/i.test(m)?"Trator":/aérea|avi/i.test(m)?"Avião":fs.length&&fs.every(f=>ehLocal(f.modalidade))?"Costal":"Drone"; }
+function draftAcomp(c){ const a=c.acomp||{}; const fs=fontesAcomp(c); const eq=a.equipamento||equipDe(fs);
+  const vz=eq==="Drone"?fs.map(f=>dec(f.rec.vazao)).find(v=>v):null;
+  S.draft={clienteId:c.id,data:a.data||today(),equipamento:eq,modelo:a.modelo||"",operador:a.operador||"",vazao:decStr(a.vazao??vz??""),tanque:decStr(a.tanque??EQ_INFO[eq].padrao),gota:a.gota||"",rotacao:a.rotacao||"",bico:a.bico||"",obs:a.obs||"",form:{...(a.form||{})},pastos:{}};
+  fs.forEach(f=>{ const o=(a.pastos||{})[f.key]||{}; S.draft.pastos[f.key]={inc:o.inc!=null?o.inc!==false:(eq==="Costal")===!!f.rec.porBomba||fs.every(x=>!!x.rec.porBomba===!!f.rec.porBomba),vazao:decStr(o.vazao??"")}; }); }
+// cálculo de um pasto/perfil
+function calcAcomp(f,d){
+  const o=d.pastos[f.key]||{}, rec=f.rec, T=dec(d.tanque)||0;
+  const V=rec.porBomba ? (dec(rec.bombasHa)?BOMBA*dec(rec.bombasHa):null) : (dec(o.vazao)||(d.equipamento==="Drone"?dec(rec.vazao):null)||dec(d.vazao)||null);
+  const calda=V&&f.ha?V*f.ha:null;
+  const nT=calda&&T?Math.ceil(calda/T-1e-6):null, cheios=calda&&T?Math.floor(calda/T+1e-6):null; let ult=calda&&T?calda-cheios*T:null; if(ult!=null&&ult<0.5) ult=0;
+  const itens=(rec.itens||[]).filter(i=>i.produto&&dec(i.dose)).map(i=>{ const u=i.unidade||"L";
+    const porL=rec.porBomba?(dec(i.dose)||0)/BOMBA:(V?doseHa(i,rec)/V:null);   // quantidade (unidade da dose) por litro de calda
+    const tq=porL!=null&&T?porL*T:null, ul=porL!=null&&ult?porL*ult:null;
+    const haDose=rec.porBomba?(dec(rec.bombasHa)?doseHa(i,rec):null):doseHa(i,rec);
+    const prev=haDose!=null&&f.ha?haDose*f.ha*fator(u):null;
+    const form=formDe(i.produto,d); const g=tq==null?null:(u==="g"?tq:u==="kg"?tq*1000:null);
+    return {produto:i.produto,u,dose:dec(i.dose),haDose,tq,ul,prev,uc:uCompra(u),form,pos:posMistura(i.produto,form,g)}; }).sort((a,b)=>a.pos-b.pos);
+  return {V,calda,nT,cheios,ult,itens,T};
+}
+// quantidade amigável: L/mL, kg/g
+function qtd(q,u){ if(q==null) return "—"; const base=(u==="L"||u==="kg")?q*1000:q; const peq=(u==="L"||u==="mL")?"mL":"g", gr=peq==="mL"?"L":"kg";
+  if(base>=1000) return fmtN(base/1000,base>=10000?1:2)+" "+gr; return fmtN(base,base<10?1:0)+" "+peq; }
+const doseTxt = (i,rec) => rec.porBomba ? `${fmtDose(i.dose)} ${i.u}/bomba ${BOMBA} L` : `${fmtDose(i.haDose)} ${i.u}/ha`;
+const caldasTxt = (k,eq) => { const n=EQ_INFO[eq].un; if(!k.nT) return "—"; if(!k.ult) return `${k.nT} ${n}${k.nT>1?"s":""} de ${fmtN(k.T,0)} L`; return `${k.cheios?`${k.cheios} de ${fmtN(k.T,0)} L + `:""}1 de ${fmtN(k.ult,0)} L`; };
+function prodsAcomp(fs){ const m=new Map(); fs.forEach(f=>(f.rec.itens||[]).filter(i=>i.produto&&dec(i.dose)).forEach(i=>m.set(i.produto,1))); return [...m.keys()]; }
+function totaisAcomp(lst){ const m={}; lst.forEach(({k})=>k.itens.forEach(i=>{ if(i.prev==null) return; const t=m[i.produto]||(m[i.produto]={produto:i.produto,un:i.uc,vol:0,pos:i.pos}); t.vol+=i.prev; t.pos=Math.min(t.pos,i.pos); })); return Object.values(m).sort((a,b)=>a.pos-b.pos||a.produto.localeCompare(b.produto,"pt")); }
+const posTxt = p => p===13.5?"?":String(p);
+function acompItem(c){ const fs=fontesAcomp(c); const a=c.acomp;
+  return `<button class="card item" data-a="abrir-acomp" data-id="${c.id}"><span class="t">${esc(c.nome||"Sem nome")}</span><span class="n">${fmtHa(fs.reduce((s,f)=>s+f.ha,0))}<small>ha</small></span>
+    <span class="s">${fs.length} ${c.tipo==="previo"?"perfi"+(fs.length===1?"l":"s"):"pasto"+(fs.length===1?"":"s")} com recomendação${a?.equipamento?" · "+esc(a.equipamento):""}</span>
+    <span class="chips">${a?`<span class="chip ok">Ficha montada${a.data?" · "+fmtDate(a.data):""}</span>`:`<span class="chip">Ficha não montada</span>`}${c.tipo==="previo"?`<span class="chip">Orçamento prévio</span>`:""}</span></button>`; }
+function acompCta(id){ const c=cliente(id)||{}; const fs=fontesAcomp(c);
+  return `<section class="card prop-cta"><div class="ac-cta"><b>Acompanhamento a campo</b><span>${fs.length?`Ficha de aplicação para imprimir: ordem de mistura, dose por ${c.acomp?EQ_INFO[c.acomp.equipamento||"Drone"].un:"tanque"} e volume por ${c.tipo==="previo"?"perfil":"pasto"}`:"Preencha a recomendação (produtos e doses) para montar a ficha"}</span></div><button class="${c.acomp?"":"primary"}" data-a="abrir-acomp" data-id="${id}" ${fs.length?"":"disabled"}>${c.acomp?"Abrir ficha de campo":"Montar ficha de campo"}</button></section>`; }
+function vAcomp(){
+  const c=cliente(S.view.id)||{}, d=S.draft, eq=d.equipamento, E=EQ_INFO[eq]||EQ_INFO.Drone; const fs=fontesAcomp(c); const prev=c.tipo==="previo";
+  const lst=fs.map(f=>({f,k:calcAcomp(f,d),inc:d.pastos[f.key]?.inc!==false}));
+  const sel=lst.filter(x=>x.inc); const tot=totaisAcomp(sel); const T=dec(d.tanque);
+  const ha=sel.reduce((s,x)=>s+x.f.ha,0), nT=sel.reduce((s,x)=>s+(x.k.nT||0),0), calda=sel.reduce((s,x)=>s+(x.k.calda||0),0);
+  const prods=prodsAcomp(fs); const forms=[...window.PRODUTO_LISTAS.formulacoes];
+  const semV=sel.filter(x=>!x.k.V).length;
+  return `
+  <div><button class="crumb" data-a="voltar-cliente-acomp">← ${esc(c.nome||"Cliente")}</button></div>
+  <div><div class="eyebrow">Acompanhamento a campo</div><h1>Ficha de aplicação</h1></div>
+  <div class="money"><div><b>${sel.length}</b><span>${prev?"perfis":"pastos"} na ficha</span></div><div><b>${fmtHa(ha)}</b><span>hectares</span></div><div><b>${calda?fmtN(calda,0)+" L":"—"}</b><span>calda total</span></div><div><b>${nT||"—"}</b><span>${E.un}s de ${T?fmtN(T,0)+" L":"—"}</span></div></div>
+  <section class="card section">
+    <h2>Equipamento</h2>
+    <div class="f full"><span>Tipo de equipamento</span><div class="seg" role="group">${EQUIP.map(o=>`<button type="button" data-a="ac-equip" data-v="${esc(o)}" aria-pressed="${o===eq}">${esc(o)}</button>`).join("")}</div></div>
+    <div class="grid">
+      <label class="f">Data da aplicação<input id="ac-data" type="date" data-ac="data" value="${esc(d.data)}"></label>
+      <label class="f">${eq==="Drone"?"Modelo do drone":eq==="Trator"?"Trator / pulverizador":eq==="Avião"?"Aeronave":"Modelo da bomba"}<input id="ac-modelo" data-ac="modelo" value="${esc(d.modelo)}"></label>
+      <label class="f">${E.oper}<input id="ac-oper" data-ac="operador" value="${esc(d.operador)}" placeholder="Pode ficar em branco para anotar a campo"></label>
+      ${eq==="Costal"?"":`<label class="f">Vazão padrão (L/ha)<input id="ac-vazao" class="mono" data-ac="vazao" inputmode="decimal" value="${esc(d.vazao)}" placeholder="${eq==="Drone"?"Ex.: 20":"Ex.: 150"}"></label>`}
+      <label class="f">${E.tanque}<input id="ac-tanque" class="mono" data-ac="tanque" inputmode="decimal" value="${esc(d.tanque)}" placeholder="${eq==="Drone"?"200 a 300":""}"><small class="note">${E.dica}</small></label>
+      ${eq==="Drone"||eq==="Avião"?`<label class="f">Tamanho de gota<input id="ac-gota" data-ac="gota" value="${esc(d.gota)}" placeholder="Ex.: média / 250 µm"></label>`:""}
+      ${eq==="Trator"?`<label class="f">Rotação (rpm)<input id="ac-rot" data-ac="rotacao" value="${esc(d.rotacao)}" inputmode="decimal"></label>`:""}
+      ${eq!=="Drone"?`<label class="f">Bico / ponta<input id="ac-bico" data-ac="bico" value="${esc(d.bico)}" placeholder="Ex.: leque 110.02"></label>`:""}
+      <label class="f full">Observações para a equipe<textarea id="ac-obs" data-ac="obs" placeholder="Aparece na ficha impressa">${esc(d.obs)}</textarea></label>
+    </div>
+    ${eq==="Drone"&&T&&(T<200||T>300)?`<p class="chip warn" style="align-self:flex-start">Para drone, o recomendado é misturar de 200 a 300 L por vez.</p>`:""}
+  </section>
+  <section class="card section cond">
+    <h2>Condições adequadas de aplicação</h2>
+    <div class="cond-g">${CONDICOES.map(([k,v])=>`<div><span>${k}</span><b>${v}</b></div>`).join("")}</div>
+    <p class="note">Fora dessas condições, pare a aplicação e anote na ficha. Saem impressas no topo da ficha.</p>
+  </section>
+  <section class="card section">
+    <div class="row spread"><h2>Formulação e ordem de mistura</h2></div>
+    <p class="note" style="margin-top:-4px">A ordem segue a sequência de preparo da calda: água, condicionador de pH, WG abaixo de 100 g, WSB, WG, PS, WP, SC, SE, EW, EO, CE, SL e por último adjuvantes e óleos. A formulação vem do cadastro do produto; ajuste aqui se precisar.</p>
+    <div class="plist">${prods.map((n,k)=>{ const f=formDe(n,d); const fx=ehPh(n)?"Condicionador de pH":ehAdj(n)?"Adjuvante / óleo":"";
+      return `<div class="prow ac-f"><div class="pn"><b>${esc(n)}</b>${fx?`<span class="note">${fx}: entra na posição ${ehPh(n)?2:14}</span>`:!f?`<span class="chip warn">Escolha a formulação</span>`:""}</div>
+      <select id="acf-${k}" data-acf="${esc(n)}" aria-label="Formulação de ${esc(n)}"><option value="">Formulação…</option>${forms.map(([cod,t])=>`<option value="${cod}" ${cod===f?"selected":""}>${esc(cod==="Outra"?"Outra":nomeForm(cod)+" – "+t)}</option>`).join("")}</select></div>`; }).join("")}</div>
+  </section>
+  <section class="card section">
+    <div class="row spread"><h2>${prev?"Perfis":"Pastos"} e volumes</h2>${semV?`<span class="chip warn">${semV} sem vazão</span>`:""}</div>
+    ${fs.length?"":`<div class="card empty"><b>Nenhum ${prev?"perfil":"pasto"} com recomendação</b>Preencha produtos e doses antes de montar a ficha.</div>`}
+    ${lst.map(({f,k,inc},n)=>`<div class="ac-p ${inc?"":"off"}">
+      <div class="ac-h"><label class="ac-chk"><input type="checkbox" data-acinc="${esc(f.key)}" ${inc?"checked":""} aria-label="Incluir ${esc(f.nome)}"><b>${esc(f.fazenda?f.fazenda+" · ":"")}${esc(f.nome)}</b></label>
+        <span class="mono">${fmtHa(f.ha)} ha</span></div>
+      ${inc?`<div class="ac-v">${f.rec.porBomba?`<span class="note">Aplicação localizada: ${dec(f.rec.bombasHa)?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:"sem bombas/ha na recomendação, volume do pasto não calculado"}</span>`:
+        `<label class="f">Vazão (L/ha)<input id="acv-${n}" class="mono" data-acp="${esc(f.key)}" inputmode="decimal" value="${esc(d.pastos[f.key]?.vazao||"")}" placeholder="${esc(decStr((eq==="Drone"&&dec(f.rec.vazao))||dec(d.vazao)||""))||"informe"}"></label>`}
+        <div class="ac-k"><span>Calda: <b class="mono">${k.calda?fmtN(k.calda,0)+" L":"—"}</b></span><span>${E.Un}s: <b class="mono">${caldasTxt(k,eq)}</b></span>${k.V&&k.T?`<span>Rende <b class="mono">${fmtN(k.T/k.V,2)} ha</b>/${E.un}</span>`:""}</div></div>
+      <div class="tbl"><table><thead><tr><th>Ordem</th><th>Produto</th><th>Form.</th><th class="r">Dose</th><th class="r">Por ${E.un}${k.T?` (${fmtN(k.T,0)} L)`:""}</th>${k.ult?`<th class="r">Última (${fmtN(k.ult,0)} L)</th>`:""}<th class="r">Previsto no ${prev?"perfil":"pasto"}</th></tr></thead><tbody>
+      ${k.itens.map((i,j)=>`<tr><td>${j+1}º <small class="note">(${posTxt(i.pos)})</small></td><td>${esc(i.produto)}</td><td>${esc(formTxt(i))}</td><td class="r">${doseTxt(i,f.rec)}</td><td class="r">${qtd(i.tq,i.u)}</td>${k.ult?`<td class="r">${qtd(i.ul,i.u)}</td>`:""}<td class="r">${i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"}</td></tr>`).join("")}
+      </tbody></table></div>`:""}
+    </div>`).join("")}
+  </section>
+  ${tot.length?`<section class="card section"><h2>Volume previsto total</h2><div class="tbl"><table><thead><tr><th>Produto</th><th class="r">Volume</th><th class="r">Embalagens</th></tr></thead><tbody>
+    ${tot.map(t=>{ const e=embalagem(t.produto); return `<tr><td>${esc(t.produto)}</td><td class="r">${fmtN(t.vol,t.vol<10?2:1)} ${t.un}</td><td class="r">${e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"}</td></tr>`; }).join("")}</tbody></table></div></section>`:""}
+  <p class="note">A ficha impressa traz também a sequência de preparo da calda e espaços para anotar ${eq==="Drone"?"cada calda e cada voo":"cada "+E.un} (data, hora, pH, temperatura, umidade, vento e área aplicada).</p>`;
+}
+function acompDados(){ const d=S.draft; const pastos={}; Object.entries(d.pastos).forEach(([k,v])=>pastos[k]={inc:v.inc!==false,vazao:dec(v.vazao)});
+  const form={}; Object.entries(d.form||{}).forEach(([k,v])=>{ if(v) form[k]=v; });
+  return {data:d.data||"",equipamento:d.equipamento,modelo:d.modelo||"",operador:d.operador||"",vazao:dec(d.vazao),tanque:dec(d.tanque),gota:d.gota||"",rotacao:d.rotacao||"",bico:d.bico||"",obs:d.obs||"",form,pastos,atualizado:new Date().toISOString()}; }
+async function salvarAcomp(silent){
+  try{ await db.collection("clientes").doc(S.view.id).update({acomp:acompDados()}); S.dirty=false; if(!silent) toast("Ficha salva"); bar(); return true; }
+  catch(e){ toast("Não foi possível salvar a ficha."); return false; }
+}
+async function gerarFichaPdf(){
+  if(!window.jspdf?.jsPDF){ toast("O gerador de PDF não carregou. Recarregue a página e tente de novo."); return; }
+  const c=cliente(S.view.id)||{}, d=S.draft, cfg=relDe(c), eq=d.equipamento, E=EQ_INFO[eq]||EQ_INFO.Drone, prev=c.tipo==="previo";
+  const lst=fontesAcomp(c).filter(f=>d.pastos[f.key]?.inc!==false).map(f=>({f,k:calcAcomp(f,d)}));
+  if(!lst.length){ toast("Escolha pelo menos um pasto."); return; }
+  if(!dec(d.tanque)){ toast("Informe o volume do "+(eq==="Drone"?"misturador":"tanque")+"."); document.getElementById("ac-tanque")?.focus(); return; }
+  if(S.dirty) await salvarAcomp(true);
+  S.gerando="Montando a ficha…"; bar();
+  try{
+    const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
+    const W=210,M=10,CW=W-2*M, BLUE=[20,83,45], INK=[24,32,26], MUT=[93,106,96], GREEN=[61,122,46], LINE=[190,198,187], SOFT=[234,238,232];
+    const logo=window.LOGO_PNG||document.getElementById("logo").src; const LW=32, LH=LW*200/670;
+    const titulo=`FICHA DE ACOMPANHAMENTO DE APLICAÇÃO – ${eq.toUpperCase()}`;
+    let y=0; const feitos=new Set();
+    const header=()=>{ const pg=doc.internal.getCurrentPageInfo().pageNumber; if(feitos.has(pg)) return; feitos.add(pg);
+      doc.addImage(logo,"PNG",M,6,LW,LH); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...BLUE); doc.text(titulo,W-M,10.5,{align:"right"});
+      doc.setFont("helvetica","normal"); doc.setFontSize(8); doc.setTextColor(...MUT); doc.text([c.nome||"",[c.municipio,c.uf].filter(Boolean).join(" / ")].filter(Boolean).join(" · "),W-M,15,{align:"right"});
+      doc.setDrawColor(...BLUE); doc.setLineWidth(.4); doc.line(M,18,W-M,18); };
+    const novaPagina=()=>{ doc.addPage(); header(); y=22; };
+    const precisa=h=>{ if(y+h>284) novaPagina(); };
+    const base={theme:"grid",margin:{left:M,right:M,top:22,bottom:12},styles:{font:"helvetica",fontSize:7.8,cellPadding:1.2,textColor:INK,lineColor:LINE,lineWidth:.2,overflow:"linebreak",valign:"middle"},
+      headStyles:{fillColor:BLUE,textColor:255,fontStyle:"bold",fontSize:7.5},didDrawPage:()=>header()};
+    const tabela=o=>{ doc.autoTable({...base,startY:y,...o,styles:{...base.styles,...(o.styles||{})},headStyles:{...base.headStyles,...(o.headStyles||{})}}); y=doc.lastAutoTable.finalY+4; };
+    const tit=t=>{ precisa(14); doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(...BLUE); doc.text(t,M,y+3.5); y+=5.5; };
+    const R=t=>({content:t,styles:{halign:"right"}});
+    const B=(t,o={})=>({content:t,styles:{fontStyle:"bold",fillColor:SOFT,...o}});
+    const vz=v=>v?fmtN(v,v%1?1:0)+" L/ha":"";
+
+    header(); y=22;
+    // 1) identificação + equipamento (esquerda) e condições adequadas (direita)
+    const LWc=118, RX=M+LWc+4, RW=CW-LWc-4;
+    const vazoes=[...new Set(lst.map(x=>x.k.V).filter(Boolean).map(v=>+v.toFixed(1)))];
+    const eqRows=[
+      [B("Fazenda"),{content:[...new Set(lst.map(x=>x.f.fazenda).filter(Boolean))].join(", ")||(prev?"":"—"),colSpan:3}],
+      [B("Data da aplicação"),fmtDate(d.data)||"",B(E.oper),d.operador||""],
+      [B(eq==="Drone"?"Modelo do drone":eq==="Trator"?"Trator / pulverizador":eq==="Avião"?"Aeronave":"Modelo da bomba"),d.modelo||"",B("Vazão"),vazoes.length===1?vz(vazoes[0]):vazoes.length?"Ver por pasto":""],
+      [B(E.tanque.replace(" (L)","")),fmtN(dec(d.tanque),0)+" L",B(eq==="Trator"?"Rotação":eq==="Costal"?"Bico / ponta":"Tamanho de gota"),eq==="Trator"?(d.rotacao?d.rotacao+" rpm":""):eq==="Costal"?d.bico:d.gota],
+      [B(`Rendimento ha/${E.un}`),vazoes.length===1?fmtN(dec(d.tanque)/vazoes[0],2)+" ha":vazoes.length?"Ver por pasto":"",B(eq==="Trator"?"Bico / ponta":"Responsável"),eq==="Trator"?d.bico:cfg.responsavel||""]
+    ];
+    const y0=y;
+    doc.autoTable({...base,startY:y,margin:{left:M,right:W-M-LWc,top:22,bottom:12},body:eqRows,styles:{...base.styles,fontSize:8,cellPadding:1.6,minCellHeight:6.2},columnStyles:{0:{cellWidth:32},1:{cellWidth:27},2:{cellWidth:28}}});
+    const yEq=doc.lastAutoTable.finalY;
+    // condições
+    doc.setFillColor(...BLUE); doc.roundedRect(RX,y0,RW,yEq-y0,1.5,1.5,"F");
+    doc.setFont("helvetica","bold"); doc.setFontSize(8); doc.setTextColor(255,255,255); doc.text("CONDIÇÕES ADEQUADAS DE APLICAÇÃO",RX+RW/2,y0+4.5,{align:"center"});
+    const ch=(yEq-y0-7)/CONDICOES.length;
+    CONDICOES.forEach(([k,v],i)=>{ const yy=y0+7+i*ch+ch/2+1.2; doc.setFont("helvetica","normal"); doc.setFontSize(8); doc.text(k,RX+3,yy); doc.setFont("helvetica","bold"); doc.setFontSize(11); doc.text(v,RX+RW-3,yy,{align:"right"}); });
+    y=yEq+3;
+    // 2) sequência de preparo da calda (faixa compacta, 2 colunas)
+    const meio=7; const seqBody=[]; for(let i=0;i<meio;i++){ const a=SEQ_CALDA[i], b=SEQ_CALDA[i+meio]; seqBody.push([a[0]+"º",a[1],b[0]+"º",b[1]]); }
+    doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(...BLUE); doc.text("SEQUÊNCIA DE PREPARO DA CALDA",M,y+3);
+    doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(...MUT); doc.text("Agitador sempre ligado. Coloque um produto de cada vez e só adicione o próximo depois de bem misturado.",W-M,y+3,{align:"right"}); y+=4.5;
+    tabela({body:seqBody,styles:{fontSize:7.3,cellPadding:.8},columnStyles:{0:{cellWidth:8,halign:"center",fontStyle:"bold",fillColor:SOFT},1:{cellWidth:CW/2-8},2:{cellWidth:8,halign:"center",fontStyle:"bold",fillColor:SOFT}}});
+    // 3) produtos por pasto, na ordem de mistura
+    tit(`PRODUTOS POR ${prev?"PERFIL":"PASTO"} NA ORDEM DE MISTURA`);
+    const multiUlt=lst.some(x=>x.k.ult);
+    const head=[["Ordem","Produto","Form.","Dose",`Por ${E.un} (${fmtN(dec(d.tanque),0)} L)`,...(multiUlt?["Última "+E.un]:[]),`Previsto no ${prev?"perfil":"pasto"}`,"Usado"]];
+    const body=[]; const ncol=head[0].length;
+    lst.forEach(({f,k})=>{
+      const info=[`${f.fazenda?f.fazenda+" · ":""}${f.nome}`,`${fmtHa(f.ha)} ha`,k.V?(f.rec.porBomba?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:`Vazão ${vz(k.V)}`):"Vazão: ______ L/ha",k.calda?`Calda ${fmtN(k.calda,0)} L`:"",k.nT?`${caldasTxt(k,eq)}`:"",k.V&&k.T?`rende ${fmtN(k.T/k.V,2)} ha/${E.un}`:""].filter(Boolean).join("   ·   ");
+      body.push([{content:info,colSpan:ncol,styles:{fontStyle:"bold",fillColor:[220,232,216],textColor:INK,fontSize:8}}]);
+      k.itens.forEach((i,j)=>body.push([`${j+1}º (${posTxt(i.pos)})`,i.produto,formTxt(i),R(doseTxt(i,f.rec).replace(` ${BOMBA} L`,"")),R(qtd(i.tq,i.u)),...(multiUlt?[R(k.ult?qtd(i.ul,i.u)+` (${fmtN(k.ult,0)} L)`:"—")]:[]),R(i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"),""]));
+    });
+    tabela({head,body,rowPageBreak:"avoid",columnStyles:{0:{cellWidth:16},2:{cellWidth:11,halign:"center"},[ncol-1]:{cellWidth:20}}});
+    // 4) resumo de produtos
+    const tot=totaisAcomp(lst);
+    if(tot.length){ precisa(10+(tot.length+1)*5.5); tit("RESUMO DE PRODUTOS");
+      tabela({head:[["Produto","Previsto total","Embalagens","Retirado","Devolvido","Consumido"]],body:tot.map(t=>{ const e=embalagem(t.produto); return [t.produto,R(fmtN(t.vol,t.vol<10?2:1)+" "+t.un),R(e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"),"","",""]; }),columnStyles:{0:{cellWidth:44}}}); }
+    if(d.obs){ precisa(10); doc.setFont("helvetica","bold"); doc.setFontSize(8); doc.setTextColor(...INK); doc.text("Observações:",M,y+3); doc.setFont("helvetica","normal"); const ls=doc.splitTextToSize(d.obs,CW-22); doc.text(ls,M+20,y+3); y+=ls.length*3.6+3; }
+    // 5) registros a campo
+    const plano=[]; lst.forEach(({f,k})=>{ for(let i=0;i<(k.nT||0);i++) plano.push({nome:f.nome,vol:(i===k.nT-1&&k.ult)?k.ult:k.T}); });
+    const rowH=6.6, HEAD=10, ASS=16; // altura da linha, do cabeçalho da tabela e do bloco de assinaturas
+    const cabe=(reserva)=>Math.floor((284-y-6-HEAD-reserva)/rowH);   // linhas que cabem no resto da página
+    const linhas=(min,reserva)=>{ let n=cabe(reserva); if(n<6){ novaPagina(); n=cabe(reserva); } return n<min?min:n; };
+    const hl={fontSize:7,halign:"center",valign:"middle"};
+    const regBody=n=>Array.from({length:n},(_,i)=>{ const p=plano[i]; return [String(i+1),p?p.nome:"",p?fmtN(p.vol,0):""]; });
+    let nReg;
+    if(eq==="Drone"){
+      nReg=Math.min(Math.max(plano.length,linhas(6,0)),60); tit("REGISTRO DAS CALDAS (MISTURADOR)");
+      tabela({head:[["Calda","Pasto","Volume (L)","Data","Hora início","pH","Misturador ligado?","Uso total da calda?","Área aplicada (ha)","Obs."]],
+        body:regBody(nReg).map(r=>[r[0],r[1],r[2],"","","","S  /  N","S  /  N","",""]),headStyles:hl,styles:{minCellHeight:rowH,fontSize:7.3},
+        columnStyles:{0:{cellWidth:10,halign:"center"},1:{cellWidth:28},2:{cellWidth:14,halign:"center"},3:{cellWidth:16},4:{cellWidth:14},5:{cellWidth:10},6:{cellWidth:17,halign:"center",textColor:MUT},7:{cellWidth:17,halign:"center",textColor:MUT},8:{cellWidth:17}}});
+      const nV=linhas(6,ASS); tit("REGISTRO DOS VOOS");
+      tabela({head:[["Voo","Calda","Data","Horário","Altura (m)","Velocidade (km/h)","Temp. (°C) < 30","Umidade (%) > 60","Vento (km/h) 2–10","Área (ha)"]],
+        body:Array.from({length:nV},(_,i)=>[String(i+1),"","","","","","","","",""]),headStyles:hl,styles:{minCellHeight:rowH},columnStyles:{0:{cellWidth:10,halign:"center"}}});
+    } else {
+      nReg=Math.min(Math.max(plano.length,linhas(6,ASS)),60); tit(`REGISTRO DE APLICAÇÃO (POR ${E.un.toUpperCase()})`);
+      tabela({head:[[E.Un,"Pasto","Volume (L)","Data","Hora início","pH","Temp. (°C) < 30","Umidade (%) > 60","Vento (km/h) 2–10","Área aplicada (ha)","Obs."]],
+        body:regBody(nReg).map(r=>[r[0],r[1],r[2],"","","","","","","",""]),headStyles:hl,styles:{minCellHeight:rowH,fontSize:7.3},
+        columnStyles:{0:{cellWidth:11,halign:"center"},1:{cellWidth:28},2:{cellWidth:14,halign:"center"},3:{cellWidth:15},4:{cellWidth:14},5:{cellWidth:10}}});
+    }
+    if(plano.length>nReg){ doc.setFontSize(7); doc.setTextColor(...MUT); doc.text(`Previstas ${plano.length} ${E.un}s: continue no verso ou em outra folha.`,M,y); y+=4; }
+    // 6) assinaturas
+    precisa(ASS); y+=8; doc.setDrawColor(...INK); doc.setLineWidth(.3);
+    [[M,"Responsável técnico"+(cfg.responsavel?": "+cfg.responsavel:"")],[M+CW/2+5,E.oper+(d.operador?": "+d.operador:"")]].forEach(([x,t])=>{ doc.line(x,y,x+CW/2-5,y); doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(...MUT); doc.text(t,x,y+3.5); });
+    const tp=doc.getNumberOfPages();
+    for(let i=1;i<=tp;i++){ doc.setPage(i); doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(...MUT); doc.text("Siga sempre o rótulo e a bula dos produtos. Use EPI.",M,292); doc.text(`Página ${i} de ${tp}`,W-M,292,{align:"right"}); }
+    const nome=`Ficha_campo_${(c.nome||"cliente").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Za-z0-9]+/g,"_")}_${(d.data||today()).replace(/\D+/g,"-")}.pdf`;
+    const blob=doc.output("blob"); S.lastPdf={nome,blob};
+    if(!downloads){ toast("Download não disponível nesta visualização."); return; }
+    S.gerando="Confirme o download…"; bar();
+    try{ await downloads.save({filename:nome,data:blob}); toast(`Ficha salva (${tp} página${tp>1?"s":""})`); }
+    catch(e){ if(e?.code!=="declined") toast("Não foi possível salvar o PDF: "+(e?.message||e?.code||"erro")); }
+  }catch(e){ console.error(e); toast("Erro ao gerar a ficha: "+(e?.message||"desconhecido")); }
+  finally{ S.gerando=null; bar(); }
+}
+
 function bar(){
   const slot=document.getElementById("barSlot");
   if(S.pending){
@@ -848,6 +1082,9 @@ function bar(){
   if(S.view.name==="previo"){
     slot.innerHTML=`<div class="bar"><div class="bar-in"><span class="msg">${S.gerando?esc(S.gerando):S.dirty?"Alterações não salvas":"Orçamento salvo"}</span><button data-a="salvar-previo" ${S.dirty&&!S.busy?"":"disabled"}>Salvar</button><button class="primary" data-a="gerar-pdf-previo" ${S.gerando?"disabled":""}>${S.gerando?"Gerando…":"Gerar PDF"}</button></div></div>`; return;
   }
+  if(S.view.name==="acomp"){
+    slot.innerHTML=`<div class="bar"><div class="bar-in"><span class="msg">${S.gerando?esc(S.gerando):S.dirty?"Alterações não salvas":"Ficha salva"}</span><button data-a="salvar-acomp" ${S.dirty&&!S.busy?"":"disabled"}>Salvar</button><button class="primary" data-a="gerar-ficha" ${S.gerando?"disabled":""}>${S.gerando?"Gerando…":"Gerar ficha PDF"}</button></div></div>`; return;
+  }
   if(S.view.name==="pasto"){
     slot.innerHTML=`<div class="bar"><div class="bar-in"><span class="msg">${S.dirty?"Alterações não salvas":"Tudo salvo"}</span><button class="primary" data-a="salvar-pasto" ${S.busy||S.uploading?"disabled":""}>${S.busy?"Salvando…":"Salvar pasto"}</button></div></div>`; return;
   }
@@ -856,7 +1093,7 @@ function bar(){
 
 function render(){
   const ae=document.activeElement, fid=ae&&ae.id, sel=fid&&ae.selectionStart!=null?[ae.selectionStart,ae.selectionEnd]:null;
-  $app.innerHTML = S.view.name==="cliente"?vCliente():S.view.name==="pasto"?vPasto():S.view.name==="ajustes"?vAjustes():S.view.name==="areas"?vAreas():S.view.name==="proposta"?vProposta():S.view.name==="previo"?vPrevio():vLista();
+  $app.innerHTML = S.view.name==="cliente"?vCliente():S.view.name==="pasto"?vPasto():S.view.name==="ajustes"?vAjustes():S.view.name==="areas"?vAreas():S.view.name==="proposta"?vProposta():S.view.name==="previo"?vPrevio():S.view.name==="acomp"?vAcomp():vLista();
   bar();
   if(fid){ const el=document.getElementById(fid); if(el){ el.focus({preventScroll:true}); if(sel&&el.setSelectionRange) try{el.setSelectionRange(...sel)}catch(e){} } }
 }
@@ -876,6 +1113,7 @@ document.addEventListener("input", e=>{
   if(t.id==="imp-faz"&&S.importing){ S.importing.fazenda=t.value; return; }
   if(t.id==="imp-nome"&&S.importing){ S.importing.nome=t.value; return; }
   if(!S.draft) return;
+  if(S.view.name==="acomp"){ if(t.dataset.ac){ S.draft[t.dataset.ac]=t.value; } else if(t.dataset.acp!=null){ S.draft.pastos[t.dataset.acp].vazao=t.value; } else if(t.dataset.acf!=null){ S.draft.form[t.dataset.acf]=t.value; } else if(!t.dataset.acinc) return; else return; S.dirty=true; if(t.dataset.ac==="obs"||t.dataset.ac==="modelo"||t.dataset.ac==="operador"||t.dataset.ac==="gota"||t.dataset.ac==="bico"||t.dataset.ac==="rotacao"||t.dataset.ac==="data") bar(); else render(); return; }
   if(t.dataset.f){ S.draft[t.dataset.f]=t.dataset.f==="uf"?t.value.toUpperCase():t.value; S.dirty=true; bar(); if(t.dataset.f==="areaHa") updRec(); if(t.dataset.f==="modalidade"){ ajustarModo(); render(); } }
   else if(t.dataset.r!=null){ const r=S.draft.rec.itens[+t.dataset.r]; r[t.dataset.k]=t.value;
     if(t.dataset.k==="produto"){ const p=S.produtos.find(x=>x.nome===t.value); if(p){ r.unidade=S.draft.rec.porBomba?unidBomba(p.unidade||"L"):(p.unidade||"L"); r.produtoId=p.id; } S.dirty=true; render(); return; }
@@ -908,6 +1146,7 @@ document.addEventListener("change", async e=>{
       Object.assign(S.draft.config,{logo:cv.toDataURL("image/png"),logoW:cv.width,logoH:cv.height}); S.dirty=true; render(); toast("Logo carregada. Toque em Salvar.");
     }catch(err){ toast("Não consegui ler essa imagem. Use PNG ou JPG."); }
     return; }
+  if(t.dataset.acinc&&S.draft?.pastos){ S.draft.pastos[t.dataset.acinc].inc=t.checked; S.dirty=true; render(); return; }
   if(t.id==="pv-mostrar"&&S.draft){ S.draft.mostrarPrecos=t.checked; S.dirty=true; bar(); return; }
   if(t.dataset.inc&&S.draft){ const ex=new Set(S.draft.excluir); t.checked?ex.delete(t.dataset.inc):ex.add(t.dataset.inc); S.draft.excluir=[...ex]; S.dirty=true; render(); return; }
   if(t.id==="bk-imp"){ const f=t.files[0]; t.value=""; if(!f) return;
@@ -943,6 +1182,11 @@ document.addEventListener("click", async e=>{
     case "aba-lista": S.aba=b.dataset.v; render(); break;
     case "tipo-cliente": if(S.draft.tipo!==b.dataset.v){ S.draft.tipo=b.dataset.v; S.dirty=true; render(); } break;
     case "abrir-previo": go({name:"previo",id:b.dataset.id}); break;
+    case "abrir-acomp": go({name:"acomp",id:b.dataset.id}); break;
+    case "voltar-cliente-acomp": go({name:"cliente",id:S.view.id}); break;
+    case "ac-equip": { const v=b.dataset.v; if(S.draft.equipamento!==v){ const ant=EQ_INFO[S.draft.equipamento]; if(!S.draft.tanque||S.draft.tanque===ant?.padrao) S.draft.tanque=EQ_INFO[v].padrao; if(v==="Drone"||S.draft.equipamento==="Drone") S.draft.vazao=v==="Drone"?decStr(fontesAcomp(cliente(S.view.id)).map(f=>dec(f.rec.vazao)).find(x=>x)??""):""; S.draft.equipamento=v; S.dirty=true; render(); } break; }
+    case "salvar-acomp": await salvarAcomp(); break;
+    case "gerar-ficha": await gerarFichaPdf(); break;
     case "voltar-cliente-previo": go({name:"cliente",id:S.view.id}); break;
     case "dn-catalogo": S.dnCat=!S.dnCat; S.qd=""; render(); break;
     case "dn-toggle": { const v=b.dataset.v; const i=S.draft.daninhas.findIndex(w=>w.nome===v); if(i>=0) S.draft.daninhas.splice(i,1); else if(S.view.name==="pasto"){ const vazio=S.draft.daninhas.findIndex(w=>!w.nome); if(vazio>=0) S.draft.daninhas[vazio].nome=v; else S.draft.daninhas.push({nome:v,classe:"",estagio:"",infestacao:""}); } else S.draft.daninhas.push({nome:v}); S.dirty=true; render(); break; }
@@ -998,7 +1242,7 @@ document.addEventListener("click", async e=>{
     case "abrir-pasto": go({name:"pasto",id:b.dataset.id}); break;
     case "salvar-cliente": await salvarCliente(); break;
     case "salvar-pasto": await salvarPasto(); break;
-    case "salvar-e-sair": { const nxt=S.pending; S.pending=null; const ok=S.view.name==="pasto"?await salvarPasto():S.view.name==="ajustes"?await salvarAjustes():S.view.name==="proposta"?await salvarProposta():S.view.name==="previo"?await salvarPrevio():await salvarCliente(); if(ok) go({...nxt,force:true}); break; }
+    case "salvar-e-sair": { const nxt=S.pending; S.pending=null; const ok=S.view.name==="pasto"?await salvarPasto():S.view.name==="ajustes"?await salvarAjustes():S.view.name==="proposta"?await salvarProposta():S.view.name==="previo"?await salvarPrevio():S.view.name==="acomp"?await salvarAcomp():await salvarCliente(); if(ok) go({...nxt,force:true}); break; }
     case "descartar": go({...S.pending,force:true}); break;
     case "add-weed": S.draft.daninhas.push({nome:"",classe:"",estagio:"",infestacao:""}); S.dirty=true; render(); document.getElementById(`w-${S.draft.daninhas.length-1}-n`)?.focus(); break;
     case "rm-weed": S.draft.daninhas.splice(+b.dataset.i,1); S.dirty=true; render(); break;
