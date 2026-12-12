@@ -904,7 +904,9 @@ function vAcomp(){
   const lst=fs.map(f=>({f,k:calcAcomp(f,d),inc:d.pastos[f.key]?.inc!==false}));
   const sel=lst.filter(x=>x.inc); const tot=totaisAcomp(sel); const T=dec(d.tanque);
   const ha=sel.reduce((s,x)=>s+x.f.ha,0), nT=sel.reduce((s,x)=>s+(x.k.nT||0),0), calda=sel.reduce((s,x)=>s+(x.k.calda||0),0);
-  const prods=prodsAcomp(fs); const forms=[...window.PRODUTO_LISTAS.formulacoes];
+  // produtos na ordem de mistura (posição mais cedo em que cada um entra nos pastos marcados)
+  const posP={}; (sel.length?sel:lst).forEach(({k})=>k.itens.forEach(i=>{ posP[i.produto]=Math.min(posP[i.produto]??99,i.pos); }));
+  const prods=prodsAcomp(fs).sort((a,b)=>(posP[a]??99)-(posP[b]??99)); const forms=[...window.PRODUTO_LISTAS.formulacoes];
   const semV=sel.filter(x=>!x.k.V).length;
   return `
   <div><button class="crumb" data-a="voltar-cliente-acomp">← ${esc(c.nome||"Cliente")}</button></div>
@@ -933,9 +935,9 @@ function vAcomp(){
   </section>
   <section class="card section">
     <div class="row spread"><h2>Formulação e ordem de mistura</h2></div>
-    <p class="note" style="margin-top:-4px">A ordem segue a sequência de preparo da calda: água, condicionador de pH, WG abaixo de 100 g, WSB, WG, PS, WP, SC, SE, EW, EO, CE, SL e por último adjuvantes e óleos. A formulação vem do cadastro do produto; ajuste aqui se precisar.</p>
-    <div class="plist">${prods.map((n,k)=>{ const f=formDe(n,d); const fx=ehPh(n)?"Condicionador de pH":ehAdj(n)?"Adjuvante / óleo":"";
-      return `<div class="prow ac-f"><div class="pn"><b>${esc(n)}</b>${fx?`<span class="note">${fx}: entra na posição ${ehPh(n)?2:14}</span>`:!f?`<span class="chip warn">Escolha a formulação</span>`:""}</div>
+    <p class="note" style="margin-top:-4px">A ordem segue a sequência de preparo da calda: água, condicionador de pH, WG abaixo de 100 g, WSB, WG, PS, WP, SC, SE, EW, EO, CE, SL e por último adjuvantes e óleos. A formulação vem do cadastro do produto; ajuste aqui se precisar. ${sel.length>1?"Cada pasto tem a sua sequência na tabela abaixo, só com os produtos dele.":""}</p>
+    <div class="plist"><div class="prow ac-f"><div class="pn"><b>1º Água</b><span class="note">Tanque parcialmente cheio e agitador ligado</span></div><span></span></div>${prods.map((n,k)=>{ const f=formDe(n,d); const fx=ehPh(n)?"Condicionador de pH":ehAdj(n)?"Adjuvante / óleo":posP[n]===3?"WG com menos de 100 g por calda: entra antes":"";
+      return `<div class="prow ac-f"><div class="pn"><b>${k+2}º ${esc(n)}</b>${fx?`<span class="note">${fx}</span>`:!f?`<span class="chip warn">Escolha a formulação</span>`:""}</div>
       <select id="acf-${k}" data-acf="${esc(n)}" aria-label="Formulação de ${esc(n)}"><option value="">Formulação…</option>${forms.map(([cod,t])=>`<option value="${cod}" ${cod===f?"selected":""}>${esc(cod==="Outra"?"Outra":nomeForm(cod)+" – "+t)}</option>`).join("")}</select></div>`; }).join("")}</div>
   </section>
   <section class="card section">
