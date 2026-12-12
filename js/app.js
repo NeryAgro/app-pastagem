@@ -849,7 +849,6 @@ const EQ_INFO = {
   Costal:{tanque:"Volume da bomba costal (L)",dica:"Normalmente 20 L",padrao:"20",un:"bomba",Un:"Bomba",oper:"Aplicador"}
 };
 const CONDICOES = [["Temperatura","< 30 °C"],["Umidade relativa","> 60%"],["Vento","2 a 10 km/h"],["pH da calda","4,0 a 5,5"]];
-const SEQ_CALDA = [[1,"Água"],[2,"Condicionadores de pH de calda"],[3,"Doses inferiores a 100 g (WG)"],[4,"Sacos hidrossolúveis (WSB)"],[5,"Grânulos dispersíveis (WG)"],[6,"Pós solúveis em água (PS)"],[7,"Pós molháveis (WP)"],[8,"Suspensão concentrada (SC)"],[9,"Suspo-emulsão (SE)"],[10,"Emulsão óleo em água (EW)"],[11,"Emulsão de água em óleo (EO)"],[12,"Concentrado emulsionável (CE)"],[13,"Solução concentrada (SL)"],[14,"Outros adjuvantes e óleos"]];
 const POS_FORM = {WSB:4,SG:5,WG:5,SP:6,PS:6,WP:7,SC:8,CS:8,ZC:8,SE:9,OD:9,EW:10,EO:11,EC:12,CE:12,ME:12,DC:12,SL:13,AL:13};
 const ehPh = n => /\bph\b|redutor|condicionador|acidificante/i.test(n||"");
 const ehAdj = n => { const p=S.produtos.find(x=>x.nome===n); return /óleo|oleo|adjuvante|espalhante|surfactante|silicone|penetrante/i.test(n||"")||(p?.tipo==="Adjuvante"&&!ehPh(n)); };
@@ -858,6 +857,10 @@ function formDe(nome,ac){ const o=(ac||S.draft)?.form?.[nome]; if(o) return o; c
 function posMistura(nome,form,g){ if(ehPh(nome)) return 2; if(ehAdj(nome)) return 14; if(form==="WG"&&g!=null&&g<100) return 3; return POS_FORM[form]||13.5; }
 const nomeForm = f => f==="EC"?"CE":f==="SP"?"PS":f;
 const formTxt = i => ehPh(i.produto)?"pH":ehAdj(i.produto)?"ADJ":(nomeForm(i.form)||"?");
+// formulação por extenso para a sequência de preparo (ex.: "SL – Concentrado solúvel")
+function formNome(i){ if(ehPh(i.produto)) return "Condicionador de pH"; if(ehAdj(i.produto)) return "Adjuvante / óleo"; if(!i.form) return "Formulação não informada";
+  const f=window.PRODUTO_LISTAS.formulacoes.find(x=>x[0]===i.form); const t=f&&f[0]!=="Outra"?`${nomeForm(i.form)} – ${f[1]}`:(i.form==="Outra"?"Outra":i.form); return i.pos===3?t+" (dose < 100 g)":t; }
+const AGUA_TXT = "Água: comece com o tanque parcialmente cheio e o agitador ligado";
 function fontesAcomp(c){
   if(!c) return [];
   if(c.tipo==="previo") return perfisSalvos(c.previo).map((p,i)=>({key:"perfil-"+i,nome:p.nome||`Perfil ${i+1}`,fazenda:"",ha:dec(p.ha)||0,rec:p.rec||{},modalidade:p.modalidade||""})).filter(f=>temRecPrevio(f.rec));
@@ -890,7 +893,6 @@ const doseTxt = (i,rec) => rec.porBomba ? `${fmtDose(i.dose)} ${i.u}/bomba ${BOM
 const caldasTxt = (k,eq) => { const n=EQ_INFO[eq].un; if(!k.nT) return "—"; if(!k.ult) return `${k.nT} ${n}${k.nT>1?"s":""} de ${fmtN(k.T,0)} L`; return `${k.cheios?`${k.cheios} de ${fmtN(k.T,0)} L + `:""}1 de ${fmtN(k.ult,0)} L`; };
 function prodsAcomp(fs){ const m=new Map(); fs.forEach(f=>(f.rec.itens||[]).filter(i=>i.produto&&dec(i.dose)).forEach(i=>m.set(i.produto,1))); return [...m.keys()]; }
 function totaisAcomp(lst){ const m={}; lst.forEach(({k})=>k.itens.forEach(i=>{ if(i.prev==null) return; const t=m[i.produto]||(m[i.produto]={produto:i.produto,un:i.uc,vol:0,pos:i.pos}); t.vol+=i.prev; t.pos=Math.min(t.pos,i.pos); })); return Object.values(m).sort((a,b)=>a.pos-b.pos||a.produto.localeCompare(b.produto,"pt")); }
-const posTxt = p => p===13.5?"?":String(p);
 function acompItem(c){ const fs=fontesAcomp(c); const a=c.acomp;
   return `<button class="card item" data-a="abrir-acomp" data-id="${c.id}"><span class="t">${esc(c.nome||"Sem nome")}</span><span class="n">${fmtHa(fs.reduce((s,f)=>s+f.ha,0))}<small>ha</small></span>
     <span class="s">${fs.length} ${c.tipo==="previo"?"perfi"+(fs.length===1?"l":"s"):"pasto"+(fs.length===1?"":"s")} com recomendação${a?.equipamento?" · "+esc(a.equipamento):""}</span>
@@ -945,14 +947,15 @@ function vAcomp(){
       ${inc?`<div class="ac-v">${f.rec.porBomba?`<span class="note">Aplicação localizada: ${dec(f.rec.bombasHa)?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:"sem bombas/ha na recomendação, volume do pasto não calculado"}</span>`:
         `<label class="f">Vazão (L/ha)<input id="acv-${n}" class="mono" data-acp="${esc(f.key)}" inputmode="decimal" value="${esc(d.pastos[f.key]?.vazao||"")}" placeholder="${esc(decStr((eq==="Drone"&&dec(f.rec.vazao))||dec(d.vazao)||""))||"informe"}"></label>`}
         <div class="ac-k"><span>Calda: <b class="mono">${k.calda?fmtN(k.calda,0)+" L":"—"}</b></span><span>${E.Un}s: <b class="mono">${caldasTxt(k,eq)}</b></span>${k.V&&k.T?`<span>Rende <b class="mono">${fmtN(k.T/k.V,2)} ha</b>/${E.un}</span>`:""}</div></div>
-      <div class="tbl"><table><thead><tr><th>Ordem</th><th>Produto</th><th>Form.</th><th class="r">Dose</th><th class="r">Por ${E.un}${k.T?` (${fmtN(k.T,0)} L)`:""}</th>${k.ult?`<th class="r">Última (${fmtN(k.ult,0)} L)</th>`:""}<th class="r">Previsto no ${prev?"perfil":"pasto"}</th></tr></thead><tbody>
-      ${k.itens.map((i,j)=>`<tr><td>${j+1}º <small class="note">(${posTxt(i.pos)})</small></td><td>${esc(i.produto)}</td><td>${esc(formTxt(i))}</td><td class="r">${doseTxt(i,f.rec)}</td><td class="r">${qtd(i.tq,i.u)}</td>${k.ult?`<td class="r">${qtd(i.ul,i.u)}</td>`:""}<td class="r">${i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"}</td></tr>`).join("")}
+      <div class="tbl"><table><thead><tr><th>Ordem</th><th>Produto</th><th>Formulação</th><th class="r">Dose</th><th class="r">Por ${E.un}${k.T?` (${fmtN(k.T,0)} L)`:""}</th>${k.ult?`<th class="r">Última (${fmtN(k.ult,0)} L)</th>`:""}<th class="r">Previsto no ${prev?"perfil":"pasto"}</th></tr></thead><tbody>
+      <tr><td>1º</td><td colspan="${k.ult?6:5}">${AGUA_TXT}</td></tr>
+      ${k.itens.map((i,j)=>`<tr><td>${j+2}º</td><td>${esc(i.produto)}</td><td>${esc(formNome(i))}</td><td class="r">${doseTxt(i,f.rec)}</td><td class="r">${qtd(i.tq,i.u)}</td>${k.ult?`<td class="r">${qtd(i.ul,i.u)}</td>`:""}<td class="r">${i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"}</td></tr>`).join("")}
       </tbody></table></div>`:""}
     </div>`).join("")}
   </section>
   ${tot.length?`<section class="card section"><h2>Volume previsto total</h2><div class="tbl"><table><thead><tr><th>Produto</th><th class="r">Volume</th><th class="r">Embalagens</th></tr></thead><tbody>
     ${tot.map(t=>{ const e=embalagem(t.produto); return `<tr><td>${esc(t.produto)}</td><td class="r">${fmtN(t.vol,t.vol<10?2:1)} ${t.un}</td><td class="r">${e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"}</td></tr>`; }).join("")}</tbody></table></div></section>`:""}
-  <p class="note">A ficha impressa traz também a sequência de preparo da calda e espaços para anotar ${eq==="Drone"?"cada calda e cada voo":"cada "+E.un} (data, hora, pH, temperatura, umidade, vento e área aplicada).</p>`;
+  <p class="note">A ficha impressa traz a sequência de preparo de cada pasto (só com os produtos dele) e espaços para anotar ${eq==="Drone"?"cada calda e cada voo":"cada "+E.un} (data, hora, pH, temperatura, umidade, vento e área aplicada).</p>`;
 }
 function acompDados(){ const d=S.draft; const pastos={}; Object.entries(d.pastos).forEach(([k,v])=>pastos[k]={inc:v.inc!==false,vazao:dec(v.vazao)});
   const form={}; Object.entries(d.form||{}).forEach(([k,v])=>{ if(v) form[k]=v; });
@@ -1009,22 +1012,19 @@ async function gerarFichaPdf(){
     const ch=(yEq-y0-7)/CONDICOES.length;
     CONDICOES.forEach(([k,v],i)=>{ const yy=y0+7+i*ch+ch/2+1.2; doc.setFont("helvetica","normal"); doc.setFontSize(8); doc.text(k,RX+3,yy); doc.setFont("helvetica","bold"); doc.setFontSize(11); doc.text(v,RX+RW-3,yy,{align:"right"}); });
     y=yEq+3;
-    // 2) sequência de preparo da calda (faixa compacta, 2 colunas)
-    const meio=7; const seqBody=[]; for(let i=0;i<meio;i++){ const a=SEQ_CALDA[i], b=SEQ_CALDA[i+meio]; seqBody.push([a[0]+"º",a[1],b[0]+"º",b[1]]); }
-    doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(...BLUE); doc.text("SEQUÊNCIA DE PREPARO DA CALDA",M,y+3);
-    doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(...MUT); doc.text("Agitador sempre ligado. Coloque um produto de cada vez e só adicione o próximo depois de bem misturado.",W-M,y+3,{align:"right"}); y+=4.5;
-    tabela({body:seqBody,styles:{fontSize:7.3,cellPadding:.8},columnStyles:{0:{cellWidth:8,halign:"center",fontStyle:"bold",fillColor:SOFT},1:{cellWidth:CW/2-8},2:{cellWidth:8,halign:"center",fontStyle:"bold",fillColor:SOFT}}});
     // 3) produtos por pasto, na ordem de mistura
-    tit(`PRODUTOS POR ${prev?"PERFIL":"PASTO"} NA ORDEM DE MISTURA`);
+    tit(`SEQUÊNCIA DE PREPARO DA CALDA POR ${prev?"PERFIL":"PASTO"}`);
+    doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(...MUT); doc.text("Agitador sempre ligado. Coloque um produto de cada vez, na ordem, e só adicione o próximo depois de bem misturado.",M,y+1.5); y+=3.5;
     const multiUlt=lst.some(x=>x.k.ult);
-    const head=[["Ordem","Produto","Form.","Dose",`Por ${E.un} (${fmtN(dec(d.tanque),0)} L)`,...(multiUlt?["Última "+E.un]:[]),`Previsto no ${prev?"perfil":"pasto"}`,"Usado"]];
+    const head=[["Ordem","Produto","Formulação","Dose",`Por ${E.un} (${fmtN(dec(d.tanque),0)} L)`,...(multiUlt?["Última "+E.un]:[]),`Previsto no ${prev?"perfil":"pasto"}`,"Usado"]];
     const body=[]; const ncol=head[0].length;
     lst.forEach(({f,k})=>{
       const info=[`${f.fazenda?f.fazenda+" · ":""}${f.nome}`,`${fmtHa(f.ha)} ha`,k.V?(f.rec.porBomba?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:`Vazão ${vz(k.V)}`):"Vazão: ______ L/ha",k.calda?`Calda ${fmtN(k.calda,0)} L`:"",k.nT?`${caldasTxt(k,eq)}`:"",k.V&&k.T?`rende ${fmtN(k.T/k.V,2)} ha/${E.un}`:""].filter(Boolean).join("   ·   ");
-      body.push([{content:info,colSpan:ncol,styles:{fontStyle:"bold",fillColor:[220,232,216],textColor:INK,fontSize:8}}]);
-      k.itens.forEach((i,j)=>body.push([`${j+1}º (${posTxt(i.pos)})`,i.produto,formTxt(i),R(doseTxt(i,f.rec).replace(` ${BOMBA} L`,"")),R(qtd(i.tq,i.u)),...(multiUlt?[R(k.ult?qtd(i.ul,i.u)+` (${fmtN(k.ult,0)} L)`:"—")]:[]),R(i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"),""]));
+      body.push([{content:info,colSpan:ncol,styles:{fontStyle:"bold",fillColor:[220,232,216],textColor:INK,fontSize:8,halign:"left"}}]);
+      body.push(["1º",{content:AGUA_TXT,colSpan:ncol-1,styles:{fontStyle:"normal"}}]);
+      k.itens.forEach((i,j)=>body.push([`${j+2}º`,i.produto,formNome(i),R(doseTxt(i,f.rec).replace(` ${BOMBA} L`,"")),R(qtd(i.tq,i.u)),...(multiUlt?[R(k.ult?qtd(i.ul,i.u)+` (${fmtN(k.ult,0)} L)`:"—")]:[]),R(i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"),""]));
     });
-    tabela({head,body,rowPageBreak:"avoid",columnStyles:{0:{cellWidth:16},2:{cellWidth:11,halign:"center"},[ncol-1]:{cellWidth:20}}});
+    tabela({head,body,rowPageBreak:"avoid",columnStyles:{0:{cellWidth:11,halign:"center",fontStyle:"bold"},1:{cellWidth:30},2:{cellWidth:38},[ncol-1]:{cellWidth:16}}});
     // 4) resumo de produtos
     const tot=totaisAcomp(lst);
     if(tot.length){ precisa(10+(tot.length+1)*5.5); tit("RESUMO DE PRODUTOS");
