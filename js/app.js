@@ -1040,22 +1040,23 @@ async function gerarFichaPdf(){
     if(d.obs){ precisa(10); doc.setFont("helvetica","bold"); doc.setFontSize(8); doc.setTextColor(...INK); doc.text("Observações:",M,y+3); doc.setFont("helvetica","normal"); const ls=doc.splitTextToSize(d.obs,CW-22); doc.text(ls,M+20,y+3); y+=ls.length*3.6+3; }
     // 5) registros a campo
     const plano=[]; lst.forEach(({f,k})=>{ for(let i=0;i<(k.nT||0);i++) plano.push({nome:f.nome,vol:(i===k.nT-1&&k.ult)?k.ult:k.T}); });
-    const rowH=6.6, HEAD=10, ASS=16; // altura da linha, do cabeçalho da tabela e do bloco de assinaturas
+    const rowH=6.6, HEAD=12, ASS=19; // altura da linha, do cabeçalho da tabela e do bloco de assinaturas
     const cabe=(reserva)=>Math.floor((284-y-6-HEAD-reserva)/rowH);   // linhas que cabem no resto da página
     const linhas=(min,reserva)=>{ let n=cabe(reserva); if(n<6){ novaPagina(); n=cabe(reserva); } return n<min?min:n; };
     const hl={fontSize:7,halign:"center",valign:"middle"};
     const regBody=n=>Array.from({length:n},(_,i)=>{ const p=plano[i]; return [String(i+1),p?p.nome:"",p?fmtN(p.vol,0):""]; });
+    const MAXREG=50; // no máximo 50 linhas de anotação na ficha, somando todas as tabelas de registro (pedido do Nery, 12/12/2026)
     let nReg;
     if(eq==="Drone"){
-      nReg=Math.min(Math.max(plano.length,linhas(6,0)),60); tit("REGISTRO DAS CALDAS (MISTURADOR)");
+      nReg=Math.min(Math.max(plano.length,linhas(6,0)),MAXREG-15); tit("REGISTRO DAS CALDAS (MISTURADOR)");
       tabela({head:[["Calda","Pasto","Volume (L)","Data","Hora início","pH","Misturador ligado?","Uso total da calda?","Área aplicada (ha)","Obs."]],
         body:regBody(nReg).map(r=>[r[0],r[1],r[2],"","","","S  /  N","S  /  N","",""]),headStyles:hl,styles:{minCellHeight:rowH,fontSize:7.3},
         columnStyles:{0:{cellWidth:10,halign:"center"},1:{cellWidth:28},2:{cellWidth:14,halign:"center"},3:{cellWidth:16},4:{cellWidth:14},5:{cellWidth:10},6:{cellWidth:17,halign:"center",textColor:MUT},7:{cellWidth:17,halign:"center",textColor:MUT},8:{cellWidth:17}}});
-      const nV=linhas(6,ASS); tit("REGISTRO DOS VOOS");
+      const nV=Math.min(linhas(6,ASS+(plano.length>nReg?5:0)),MAXREG-nReg); tit("REGISTRO DOS VOOS");
       tabela({head:[["Voo","Calda","Data","Horário","Altura (m)","Velocidade (km/h)","Temp. (°C) < 30","Umidade (%) > 60","Vento (km/h) 2–10","Área (ha)"]],
         body:Array.from({length:nV},(_,i)=>[String(i+1),"","","","","","","","",""]),headStyles:hl,styles:{minCellHeight:rowH},columnStyles:{0:{cellWidth:10,halign:"center"}}});
     } else {
-      nReg=Math.min(Math.max(plano.length,linhas(6,ASS)),60); tit(`REGISTRO DE APLICAÇÃO (POR ${E.un.toUpperCase()})`);
+      nReg=Math.min(Math.max(plano.length,linhas(6,ASS+(plano.length>MAXREG?5:0))),MAXREG); tit(`REGISTRO DE APLICAÇÃO (POR ${E.un.toUpperCase()})`);
       tabela({head:[[E.Un,"Pasto","Volume (L)","Data","Hora início","pH","Temp. (°C) < 30","Umidade (%) > 60","Vento (km/h) 2–10","Área aplicada (ha)","Obs."]],
         body:regBody(nReg).map(r=>[r[0],r[1],r[2],"","","","","","","",""]),headStyles:hl,styles:{minCellHeight:rowH,fontSize:7.3},
         columnStyles:{0:{cellWidth:11,halign:"center"},1:{cellWidth:28},2:{cellWidth:14,halign:"center"},3:{cellWidth:15},4:{cellWidth:14},5:{cellWidth:10}}});
