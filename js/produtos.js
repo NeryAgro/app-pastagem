@@ -7,7 +7,7 @@
     formulacoes: [
       ["SL", "Concentrado solúvel"], ["EC", "Concentrado emulsionável"], ["SC", "Suspensão concentrada"],
       ["WG", "Granulado dispersível em água"], ["WP", "Pó molhável"], ["SG", "Granulado solúvel"], ["SP", "Pó solúvel"],
-      ["ME", "Microemulsão"], ["EW", "Emulsão óleo em água"], ["OD", "Dispersão em óleo"], ["SE", "Suspo-emulsão"],
+      ["ME", "Microemulsão"], ["EW", "Emulsão óleo em água"], ["OD", "Dispersão em óleo"], ["SE", "Suspo-emulsão"], ["EO", "Emulsão água em óleo"], ["WSB", "Saco hidrossolúvel"],
       ["CS", "Suspensão de encapsulado"], ["DC", "Concentrado dispersível"], ["ZC", "Mistura CS + SC"],
       ["GR", "Granulado"], ["AL", "Outros líquidos"], ["Outra", "Outra"]
     ],
@@ -23,6 +23,13 @@
     palaceultras: 20, panoramicultras: 20, planadorxts: 10, stopperxts: 10, tordonultras: 20, truenoxts: 10, truper: 20, truperherbicide: 20,
     tecnologiaultras: 20, tecnologiaxts: 10, oleomineral: 20, redutordeph: 1, redutorph: 1, metsulfuron: 1, metsulfurom: 1, metilsulfuron: 1, "24d": 20 };
   window.embalagemPadrao = nome => EMB[chaveP(nome)] || null;
+  // Formulação dos produtos da lista inicial (bulas/Agrofit, conferido em 12/12/2026). Define a ordem de mistura na ficha de campo.
+  // O valor cadastrado no produto tem prioridade. Juvix = SL (informado pelo Nery em 12/12/2026).
+  const FORM = { tordonultras: "SL", jaguarultras: "SL", palaceultras: "SL", panoramicultras: "SL", disparoultras: "SL", tecnologiaultras: "SL",
+    dominumxts: "EW", stopperxts: "EW", truenoxts: "EW", planadorxts: "EW", tecnologiaxts: "EW",
+    navius: "WG", metsulfuron: "WG", metsulfurom: "WG", metilsulfuron: "WG", garlon480br: "EC", truper: "EC", truperherbicide: "EC",
+    padron: "SL", padronherbicide: "SL", juvix: "SL", "24d": "SL" };
+  window.formulacaoPadrao = nome => FORM[chaveP(nome)] || "";
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(t)}</option>`;
   // Unidade da dose por hectare a partir de como o produto é vendido.
