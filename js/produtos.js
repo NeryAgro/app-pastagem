@@ -24,11 +24,11 @@
     tecnologiaultras: 20, tecnologiaxts: 10, oleomineral: 20, redutordeph: 1, redutorph: 1, metsulfuron: 1, metsulfurom: 1, metilsulfuron: 1, "24d": 20 };
   window.embalagemPadrao = nome => EMB[chaveP(nome)] || null;
   // Formulação dos produtos da lista inicial (bulas/Agrofit, conferido em 12/12/2026). Define a ordem de mistura na ficha de campo.
-  // O valor cadastrado no produto tem prioridade. Juvix fica sem padrão (formulação não confirmada).
+  // O valor cadastrado no produto tem prioridade. Juvix = SL (informado pelo Nery em 12/12/2026).
   const FORM = { tordonultras: "SL", jaguarultras: "SL", palaceultras: "SL", panoramicultras: "SL", disparoultras: "SL", tecnologiaultras: "SL",
     dominumxts: "EW", stopperxts: "EW", truenoxts: "EW", planadorxts: "EW", tecnologiaxts: "EW",
     navius: "WG", metsulfuron: "WG", metsulfurom: "WG", metilsulfuron: "WG", garlon480br: "EC", truper: "EC", truperherbicide: "EC",
-    padron: "SL", padronherbicide: "SL", "24d": "SL" };
+    padron: "SL", padronherbicide: "SL", juvix: "SL", "24d": "SL" };
   window.formulacaoPadrao = nome => FORM[chaveP(nome)] || "";
   const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? "selected" : ""}>${esc(t)}</option>`;
