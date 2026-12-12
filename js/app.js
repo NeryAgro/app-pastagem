@@ -883,16 +883,22 @@ function calcAcomp(f,d){
     const haDose=rec.porBomba?(dec(rec.bombasHa)?doseHa(i,rec):null):doseHa(i,rec);
     const prev=haDose!=null&&f.ha?haDose*f.ha*fator(u):null;
     const form=formDe(i.produto,d); const g=tq==null?null:(u==="g"?tq:u==="kg"?tq*1000:null);
-    return {produto:i.produto,u,dose:dec(i.dose),haDose,tq,ul,prev,uc:uCompra(u),form,pos:posMistura(i.produto,form,g)}; }).sort((a,b)=>a.pos-b.pos);
+    return {produto:i.produto,u,dose:dec(i.dose),haDose,tq,ul,prev,uc:uCompra(u),form,pos:posMistura(i.produto,form,g)}; });
+  // Redutor de pH e Óleo mineral entram sempre na ficha (pedido do Nery, 12/12/2026); sem dose na recomendação, ficam em branco para anotar a campo
+  extrasAcomp().forEach(x=>{ if(itens.some(i=>x.teste(i.produto))) return; const u=x.unidade;
+    itens.push({produto:x.nome,u,dose:null,haDose:null,tq:null,ul:null,prev:null,uc:uCompra(u),form:formDe(x.nome,d),pos:x.pos,vazio:true}); });
+  itens.sort((a,b)=>a.pos-b.pos);
   return {V,calda,nT,cheios,ult,itens,T};
 }
+function extrasAcomp(){ const ph=S.produtos.find(p=>ehPh(p.nome)), ol=S.produtos.find(p=>/^[óo]leo mineral/i.test(p.nome||""));
+  return [{nome:ph?.nome||"Redutor de pH",unidade:ph?.unidade||"mL",pos:2,teste:ehPh},{nome:ol?.nome||"Óleo mineral",unidade:ol?.unidade||"mL",pos:14,teste:n=>/[óo]leo mineral/i.test(n||"")}]; }
 // quantidade amigável: L/mL, kg/g
 function qtd(q,u){ if(q==null) return "—"; const base=(u==="L"||u==="kg")?q*1000:q; const peq=(u==="L"||u==="mL")?"mL":"g", gr=peq==="mL"?"L":"kg";
   if(base>=1000) return fmtN(base/1000,base>=10000?1:2)+" "+gr; return fmtN(base,base<10?1:0)+" "+peq; }
-const doseTxt = (i,rec) => rec.porBomba ? `${fmtDose(i.dose)} ${i.u}/bomba ${BOMBA} L` : `${fmtDose(i.haDose)} ${i.u}/ha`;
+const doseTxt = (i,rec) => i.vazio ? "" : rec.porBomba ? `${fmtDose(i.dose)} ${i.u}/bomba ${BOMBA} L` : `${fmtDose(i.haDose)} ${i.u}/ha`;
 const caldasTxt = (k,eq) => { const n=EQ_INFO[eq].un; if(!k.nT) return "—"; if(!k.ult) return `${k.nT} ${n}${k.nT>1?"s":""} de ${fmtN(k.T,0)} L`; return `${k.cheios?`${k.cheios} de ${fmtN(k.T,0)} L + `:""}1 de ${fmtN(k.ult,0)} L`; };
 function prodsAcomp(fs){ const m=new Map(); fs.forEach(f=>(f.rec.itens||[]).filter(i=>i.produto&&dec(i.dose)).forEach(i=>m.set(i.produto,1))); return [...m.keys()]; }
-function totaisAcomp(lst){ const m={}; lst.forEach(({k})=>k.itens.forEach(i=>{ if(i.prev==null) return; const t=m[i.produto]||(m[i.produto]={produto:i.produto,un:i.uc,vol:0,pos:i.pos}); t.vol+=i.prev; t.pos=Math.min(t.pos,i.pos); })); return Object.values(m).sort((a,b)=>a.pos-b.pos||a.produto.localeCompare(b.produto,"pt")); }
+function totaisAcomp(lst){ const m={}; lst.forEach(({k})=>k.itens.forEach(i=>{ if(i.prev==null&&!i.vazio) return; const t=m[i.produto]||(m[i.produto]={produto:i.produto,un:i.uc,vol:i.vazio?null:0,pos:i.pos}); if(i.prev!=null) t.vol=(t.vol||0)+i.prev; t.pos=Math.min(t.pos,i.pos); })); return Object.values(m).sort((a,b)=>a.pos-b.pos||a.produto.localeCompare(b.produto,"pt")); }
 function acompItem(c){ const fs=fontesAcomp(c); const a=c.acomp;
   return `<button class="card item" data-a="abrir-acomp" data-id="${c.id}"><span class="t">${esc(c.nome||"Sem nome")}</span><span class="n">${fmtHa(fs.reduce((s,f)=>s+f.ha,0))}<small>ha</small></span>
     <span class="s">${fs.length} ${c.tipo==="previo"?"perfi"+(fs.length===1?"l":"s"):"pasto"+(fs.length===1?"":"s")} com recomendação${a?.equipamento?" · "+esc(a.equipamento):""}</span>
@@ -904,7 +910,9 @@ function vAcomp(){
   const lst=fs.map(f=>({f,k:calcAcomp(f,d),inc:d.pastos[f.key]?.inc!==false}));
   const sel=lst.filter(x=>x.inc); const tot=totaisAcomp(sel); const T=dec(d.tanque);
   const ha=sel.reduce((s,x)=>s+x.f.ha,0), nT=sel.reduce((s,x)=>s+(x.k.nT||0),0), calda=sel.reduce((s,x)=>s+(x.k.calda||0),0);
-  const prods=prodsAcomp(fs); const forms=[...window.PRODUTO_LISTAS.formulacoes];
+  // produtos na ordem de mistura (posição mais cedo em que cada um entra nos pastos marcados)
+  const posP={}; (sel.length?sel:lst).forEach(({k})=>k.itens.forEach(i=>{ posP[i.produto]=Math.min(posP[i.produto]??99,i.pos); }));
+  const prods=[...new Set([...prodsAcomp(fs),...Object.keys(posP)])].sort((a,b)=>(posP[a]??99)-(posP[b]??99)); const forms=[...window.PRODUTO_LISTAS.formulacoes];
   const semV=sel.filter(x=>!x.k.V).length;
   return `
   <div><button class="crumb" data-a="voltar-cliente-acomp">← ${esc(c.nome||"Cliente")}</button></div>
@@ -933,9 +941,9 @@ function vAcomp(){
   </section>
   <section class="card section">
     <div class="row spread"><h2>Formulação e ordem de mistura</h2></div>
-    <p class="note" style="margin-top:-4px">A ordem segue a sequência de preparo da calda: água, condicionador de pH, WG abaixo de 100 g, WSB, WG, PS, WP, SC, SE, EW, EO, CE, SL e por último adjuvantes e óleos. A formulação vem do cadastro do produto; ajuste aqui se precisar.</p>
-    <div class="plist">${prods.map((n,k)=>{ const f=formDe(n,d); const fx=ehPh(n)?"Condicionador de pH":ehAdj(n)?"Adjuvante / óleo":"";
-      return `<div class="prow ac-f"><div class="pn"><b>${esc(n)}</b>${fx?`<span class="note">${fx}: entra na posição ${ehPh(n)?2:14}</span>`:!f?`<span class="chip warn">Escolha a formulação</span>`:""}</div>
+    <p class="note" style="margin-top:-4px">A ordem segue a sequência de preparo da calda: água, condicionador de pH, WG abaixo de 100 g, WSB, WG, PS, WP, SC, SE, EW, EO, CE, SL e por último adjuvantes e óleos. A formulação vem do cadastro do produto; ajuste aqui se precisar. ${sel.length>1?"Cada pasto tem a sua sequência na tabela abaixo, só com os produtos dele.":""}</p>
+    <div class="plist"><div class="prow ac-f"><div class="pn"><b>1º Água</b><span class="note">Tanque parcialmente cheio e agitador ligado</span></div><span></span></div>${prods.map((n,k)=>{ const f=formDe(n,d); const fx=ehPh(n)?"Condicionador de pH":ehAdj(n)?"Adjuvante / óleo":posP[n]===3?"WG com menos de 100 g por calda: entra antes":"";
+      return `<div class="prow ac-f"><div class="pn"><b>${k+2}º ${esc(n)}</b>${fx?`<span class="note">${fx}</span>`:!f?`<span class="chip warn">Escolha a formulação</span>`:""}</div>
       <select id="acf-${k}" data-acf="${esc(n)}" aria-label="Formulação de ${esc(n)}"><option value="">Formulação…</option>${forms.map(([cod,t])=>`<option value="${cod}" ${cod===f?"selected":""}>${esc(cod==="Outra"?"Outra":nomeForm(cod)+" – "+t)}</option>`).join("")}</select></div>`; }).join("")}</div>
   </section>
   <section class="card section">
@@ -949,12 +957,12 @@ function vAcomp(){
         <div class="ac-k"><span>Calda: <b class="mono">${k.calda?fmtN(k.calda,0)+" L":"—"}</b></span><span>${E.Un}s: <b class="mono">${caldasTxt(k,eq)}</b></span>${k.V&&k.T?`<span>Rende <b class="mono">${fmtN(k.T/k.V,2)} ha</b>/${E.un}</span>`:""}</div></div>
       <div class="tbl"><table><thead><tr><th>Ordem</th><th>Produto</th><th>Formulação</th><th class="r">Dose</th><th class="r">Por ${E.un}${k.T?` (${fmtN(k.T,0)} L)`:""}</th>${k.ult?`<th class="r">Última (${fmtN(k.ult,0)} L)</th>`:""}<th class="r">Previsto no ${prev?"perfil":"pasto"}</th></tr></thead><tbody>
       <tr><td>1º</td><td colspan="${k.ult?6:5}">${AGUA_TXT}</td></tr>
-      ${k.itens.map((i,j)=>`<tr><td>${j+2}º</td><td>${esc(i.produto)}</td><td>${esc(formNome(i))}</td><td class="r">${doseTxt(i,f.rec)}</td><td class="r">${qtd(i.tq,i.u)}</td>${k.ult?`<td class="r">${qtd(i.ul,i.u)}</td>`:""}<td class="r">${i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"}</td></tr>`).join("")}
+      ${k.itens.map((i,j)=>i.vazio?`<tr><td>${j+2}º</td><td>${esc(i.produto)}</td><td>${esc(formNome(i))}</td><td colspan="${k.ult?4:3}" class="note">Fora da recomendação: dose anotada a campo</td></tr>`:`<tr><td>${j+2}º</td><td>${esc(i.produto)}</td><td>${esc(formNome(i))}</td><td class="r">${doseTxt(i,f.rec)}</td><td class="r">${qtd(i.tq,i.u)}</td>${k.ult?`<td class="r">${qtd(i.ul,i.u)}</td>`:""}<td class="r">${i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"}</td></tr>`).join("")}
       </tbody></table></div>`:""}
     </div>`).join("")}
   </section>
   ${tot.length?`<section class="card section"><h2>Volume previsto total</h2><div class="tbl"><table><thead><tr><th>Produto</th><th class="r">Volume</th><th class="r">Embalagens</th></tr></thead><tbody>
-    ${tot.map(t=>{ const e=embalagem(t.produto); return `<tr><td>${esc(t.produto)}</td><td class="r">${fmtN(t.vol,t.vol<10?2:1)} ${t.un}</td><td class="r">${e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"}</td></tr>`; }).join("")}</tbody></table></div></section>`:""}
+    ${tot.map(t=>{ const e=embalagem(t.produto); return `<tr><td>${esc(t.produto)}</td><td class="r">${t.vol==null?"anotar a campo":fmtN(t.vol,t.vol<10?2:1)+" "+t.un}</td><td class="r">${t.vol==null?"—":e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"}</td></tr>`; }).join("")}</tbody></table></div></section>`:""}
   <p class="note">A ficha impressa traz a sequência de preparo de cada pasto (só com os produtos dele) e espaços para anotar ${eq==="Drone"?"cada calda e cada voo":"cada "+E.un} (data, hora, pH, temperatura, umidade, vento e área aplicada).</p>`;
 }
 function acompDados(){ const d=S.draft; const pastos={}; Object.entries(d.pastos).forEach(([k,v])=>pastos[k]={inc:v.inc!==false,vazao:dec(v.vazao)});
@@ -1022,13 +1030,13 @@ async function gerarFichaPdf(){
       const info=[`${f.fazenda?f.fazenda+" · ":""}${f.nome}`,`${fmtHa(f.ha)} ha`,k.V?(f.rec.porBomba?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:`Vazão ${vz(k.V)}`):"Vazão: ______ L/ha",k.calda?`Calda ${fmtN(k.calda,0)} L`:"",k.nT?`${caldasTxt(k,eq)}`:"",k.V&&k.T?`rende ${fmtN(k.T/k.V,2)} ha/${E.un}`:""].filter(Boolean).join("   ·   ");
       body.push([{content:info,colSpan:ncol,styles:{fontStyle:"bold",fillColor:[220,232,216],textColor:INK,fontSize:8,halign:"left"}}]);
       body.push(["1º",{content:AGUA_TXT,colSpan:ncol-1,styles:{fontStyle:"normal"}}]);
-      k.itens.forEach((i,j)=>body.push([`${j+2}º`,i.produto,formNome(i),R(doseTxt(i,f.rec).replace(` ${BOMBA} L`,"")),R(qtd(i.tq,i.u)),...(multiUlt?[R(k.ult?qtd(i.ul,i.u)+` (${fmtN(k.ult,0)} L)`:"—")]:[]),R(i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"),""]));
+      k.itens.forEach((i,j)=>i.vazio?body.push([`${j+2}º`,i.produto,formNome(i),{content:"____ "+i.u+(f.rec.porBomba?"/bomba":"/ha"),styles:{halign:"right",textColor:MUT}},"",...(multiUlt?[""]:[]),"",""]):body.push([`${j+2}º`,i.produto,formNome(i),R(doseTxt(i,f.rec).replace(` ${BOMBA} L`,"")),R(qtd(i.tq,i.u)),...(multiUlt?[R(k.ult?qtd(i.ul,i.u)+` (${fmtN(k.ult,0)} L)`:"—")]:[]),R(i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"),""]));
     });
     tabela({head,body,rowPageBreak:"avoid",columnStyles:{0:{cellWidth:11,halign:"center",fontStyle:"bold"},1:{cellWidth:30},2:{cellWidth:38},[ncol-1]:{cellWidth:16}}});
     // 4) resumo de produtos
     const tot=totaisAcomp(lst);
     if(tot.length){ precisa(10+(tot.length+1)*5.5); tit("RESUMO DE PRODUTOS");
-      tabela({head:[["Produto","Previsto total","Embalagens","Retirado","Devolvido","Consumido"]],body:tot.map(t=>{ const e=embalagem(t.produto); return [t.produto,R(fmtN(t.vol,t.vol<10?2:1)+" "+t.un),R(e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"),"","",""]; }),columnStyles:{0:{cellWidth:44}}}); }
+      tabela({head:[["Produto","Previsto total","Embalagens","Retirado","Devolvido","Consumido"]],body:tot.map(t=>{ const e=embalagem(t.produto); return t.vol==null?[t.produto,"","","","",""]:[t.produto,R(fmtN(t.vol,t.vol<10?2:1)+" "+t.un),R(e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"),"","",""]; }),columnStyles:{0:{cellWidth:44}}}); }
     if(d.obs){ precisa(10); doc.setFont("helvetica","bold"); doc.setFontSize(8); doc.setTextColor(...INK); doc.text("Observações:",M,y+3); doc.setFont("helvetica","normal"); const ls=doc.splitTextToSize(d.obs,CW-22); doc.text(ls,M+20,y+3); y+=ls.length*3.6+3; }
     // 5) registros a campo
     const plano=[]; lst.forEach(({f,k})=>{ for(let i=0;i<(k.nT||0);i++) plano.push({nome:f.nome,vol:(i===k.nT-1&&k.ult)?k.ult:k.T}); });
