@@ -854,11 +854,13 @@ const ehPh = n => /\bph\b|redutor|condicionador|acidificante/i.test(n||"");
 const ehAdj = n => { const p=S.produtos.find(x=>x.nome===n); return /óleo|oleo|adjuvante|espalhante|surfactante|silicone|penetrante/i.test(n||"")||(p?.tipo==="Adjuvante"&&!ehPh(n)); };
 function formDe(nome,ac){ const o=(ac||S.draft)?.form?.[nome]; if(o) return o; const p=S.produtos.find(x=>x.nome===nome); return p?.formulacao||window.formulacaoPadrao?.(nome)||""; }
 // posição na sequência de preparo da calda (1–14); g = gramas por tanque (para WG abaixo de 100 g)
-function posMistura(nome,form,g){ if(ehPh(nome)) return 2; if(ehAdj(nome)) return 14; if(form==="WG"&&g!=null&&g<100) return 3; return POS_FORM[form]||13.5; }
+// Adubo foliar: entra depois do óleo mineral (pedido do Nery, 12/12/2026). Tipo "Fertilizante foliar" no cadastro, nome com adubo/fertilizante/foliar, ou marcado na ficha.
+function ehAdubo(n){ const p=S.produtos.find(x=>x.nome===n); return p?.tipo==="Fertilizante foliar"||/adubo|fertilizante|foliar/i.test(n||"")||S.draft?.form?.[n]==="ADUBO"; }
+function posMistura(nome,form,g){ if(form==="ADUBO"||ehAdubo(nome)) return 15; if(ehPh(nome)) return 2; if(ehAdj(nome)) return 14; if(form==="WG"&&g!=null&&g<100) return 3; return POS_FORM[form]||13.5; }
 const nomeForm = f => f==="EC"?"CE":f==="SP"?"PS":f;
-const formTxt = i => ehPh(i.produto)?"pH":ehAdj(i.produto)?"ADJ":(nomeForm(i.form)||"?");
+const formTxt = i => i.pos===15?"ADUBO":ehPh(i.produto)?"pH":ehAdj(i.produto)?"ADJ":(nomeForm(i.form)||"?");
 // formulação por extenso para a sequência de preparo (ex.: "SL – Concentrado solúvel")
-function formNome(i){ if(ehPh(i.produto)) return "Condicionador de pH"; if(ehAdj(i.produto)) return "Adjuvante / óleo"; if(!i.form) return "Formulação não informada";
+function formNome(i){ if(i.pos===15) return "Adubo foliar (depois do óleo)"; if(ehPh(i.produto)) return "Condicionador de pH"; if(ehAdj(i.produto)) return "Adjuvante / óleo"; if(!i.form) return "Formulação não informada";
   const f=window.PRODUTO_LISTAS.formulacoes.find(x=>x[0]===i.form); const t=f&&f[0]!=="Outra"?`${nomeForm(i.form)} – ${f[1]}`:(i.form==="Outra"?"Outra":i.form); return i.pos===3?t+" (dose < 100 g)":t; }
 const AGUA_TXT = "Água: comece com o tanque parcialmente cheio e o agitador ligado";
 function fontesAcomp(c){
@@ -941,10 +943,10 @@ function vAcomp(){
   </section>
   <section class="card section">
     <div class="row spread"><h2>Formulação e ordem de mistura</h2></div>
-    <p class="note" style="margin-top:-4px">A ordem segue a sequência de preparo da calda: água, condicionador de pH, WG abaixo de 100 g, WSB, WG, PS, WP, SC, SE, EW, EO, CE, SL e por último adjuvantes e óleos. A formulação vem do cadastro do produto; ajuste aqui se precisar. ${sel.length>1?"Cada pasto tem a sua sequência na tabela abaixo, só com os produtos dele.":""}</p>
-    <div class="plist"><div class="prow ac-f"><div class="pn"><b>1º Água</b><span class="note">Tanque parcialmente cheio e agitador ligado</span></div><span></span></div>${prods.map((n,k)=>{ const f=formDe(n,d); const fx=ehPh(n)?"Condicionador de pH":ehAdj(n)?"Adjuvante / óleo":posP[n]===3?"WG com menos de 100 g por calda: entra antes":"";
+    <p class="note" style="margin-top:-4px">A ordem segue a sequência de preparo da calda: água, condicionador de pH, WG abaixo de 100 g, WSB, WG, PS, WP, SC, SE, EW, EO, CE, SL, adjuvantes e óleo mineral e, se houver, adubo foliar por último. A formulação vem do cadastro do produto; ajuste aqui se precisar. ${sel.length>1?"Cada pasto tem a sua sequência na tabela abaixo, só com os produtos dele.":""}</p>
+    <div class="plist"><div class="prow ac-f"><div class="pn"><b>1º Água</b><span class="note">Tanque parcialmente cheio e agitador ligado</span></div><span></span></div>${prods.map((n,k)=>{ const f=formDe(n,d); const fx=ehAdubo(n)?"Adubo foliar: entra depois do óleo":ehPh(n)?"Condicionador de pH":ehAdj(n)?"Adjuvante / óleo":posP[n]===3?"WG com menos de 100 g por calda: entra antes":"";
       return `<div class="prow ac-f"><div class="pn"><b>${k+2}º ${esc(n)}</b>${fx?`<span class="note">${fx}</span>`:!f?`<span class="chip warn">Escolha a formulação</span>`:""}</div>
-      <select id="acf-${k}" data-acf="${esc(n)}" aria-label="Formulação de ${esc(n)}"><option value="">Formulação…</option>${forms.map(([cod,t])=>`<option value="${cod}" ${cod===f?"selected":""}>${esc(cod==="Outra"?"Outra":nomeForm(cod)+" – "+t)}</option>`).join("")}</select></div>`; }).join("")}</div>
+      <select id="acf-${k}" data-acf="${esc(n)}" aria-label="Formulação de ${esc(n)}"><option value="">Formulação…</option><option value="ADUBO" ${f==="ADUBO"?"selected":""}>Adubo foliar (depois do óleo)</option>${forms.map(([cod,t])=>`<option value="${cod}" ${cod===f?"selected":""}>${esc(cod==="Outra"?"Outra":nomeForm(cod)+" – "+t)}</option>`).join("")}</select></div>`; }).join("")}</div>
   </section>
   <section class="card section">
     <div class="row spread"><h2>${prev?"Perfis":"Pastos"} e volumes</h2>${semV?`<span class="chip warn">${semV} sem vazão</span>`:""}</div>
