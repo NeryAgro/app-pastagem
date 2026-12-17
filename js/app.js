@@ -872,8 +872,10 @@ function equipDe(fs){ const m=fs.map(f=>f.modalidade).join(" "); return /drone/i
 function draftAcomp(c){ const a=c.acomp||{}; const fs=fontesAcomp(c); const eq=a.equipamento||equipDe(fs);
   const vz=eq==="Drone"?fs.map(f=>dec(f.rec.vazao)).find(v=>v):null;
   S.draft={clienteId:c.id,data:a.data||today(),equipamento:eq,modelo:a.modelo||"",operador:a.operador||"",vazao:decStr(a.vazao??vz??""),tanque:decStr(a.tanque??EQ_INFO[eq].padrao),gota:a.gota||"",rotacao:a.rotacao||"",bico:a.bico||"",obs:a.obs||"",form:{...(a.form||{})},pastos:{}};
-  fs.forEach(f=>{ const o=(a.pastos||{})[f.key]||{}; S.draft.pastos[f.key]={inc:o.inc!=null?o.inc!==false:(eq==="Costal")===!!f.rec.porBomba||fs.every(x=>!!x.rec.porBomba===!!f.rec.porBomba),vazao:decStr(o.vazao??"")}; }); }
+  fs.forEach(f=>{ const o=(a.pastos||{})[f.key]||{}; S.draft.pastos[f.key]={inc:o.inc!=null?o.inc!==false:(eq==="Costal")===!!f.rec.porBomba||fs.every(x=>!!x.rec.porBomba===!!f.rec.porBomba),vazao:decStr(o.vazao??""),ha:decStr(o.ha??"")}; }); }
 // cálculo de um pasto/perfil
+// Área a aplicar: pode ser editada na ficha (no campo a área muda). Sem edição, vale a área do levantamento/perfil.
+function haAplicar(fs,d){ return fs.map(f=>{ const h=dec(d.pastos[f.key]?.ha); return h!=null&&h>0?{...f,ha:h,haOrig:f.ha}:f; }); }
 function calcAcomp(f,d){
   const o=d.pastos[f.key]||{}, rec=f.rec, T=dec(d.tanque)||0;
   const V=rec.porBomba ? (dec(rec.bombasHa)?BOMBA*dec(rec.bombasHa):null) : (dec(o.vazao)||(d.equipamento==="Drone"?dec(rec.vazao):null)||dec(d.vazao)||null);
@@ -908,7 +910,7 @@ function acompItem(c){ const fs=fontesAcomp(c); const a=c.acomp;
 function acompCta(id){ const c=cliente(id)||{}; const fs=fontesAcomp(c);
   return `<section class="card prop-cta"><div class="ac-cta"><b>Acompanhamento a campo</b><span>${fs.length?`Ficha de aplicação para imprimir: ordem de mistura, dose por ${c.acomp?EQ_INFO[c.acomp.equipamento||"Drone"].un:"tanque"} e volume por ${c.tipo==="previo"?"perfil":"pasto"}`:"Preencha a recomendação (produtos e doses) para montar a ficha"}</span></div><button class="${c.acomp?"":"primary"}" data-a="abrir-acomp" data-id="${id}" ${fs.length?"":"disabled"}>${c.acomp?"Abrir ficha de campo":"Montar ficha de campo"}</button></section>`; }
 function vAcomp(){
-  const c=cliente(S.view.id)||{}, d=S.draft, eq=d.equipamento, E=EQ_INFO[eq]||EQ_INFO.Drone; const fs=fontesAcomp(c); const prev=c.tipo==="previo";
+  const c=cliente(S.view.id)||{}, d=S.draft, eq=d.equipamento, E=EQ_INFO[eq]||EQ_INFO.Drone; const fs=haAplicar(fontesAcomp(c),d); const prev=c.tipo==="previo";
   const lst=fs.map(f=>({f,k:calcAcomp(f,d),inc:d.pastos[f.key]?.inc!==false}));
   const sel=lst.filter(x=>x.inc); const tot=totaisAcomp(sel); const T=dec(d.tanque);
   const ha=sel.reduce((s,x)=>s+x.f.ha,0), nT=sel.reduce((s,x)=>s+(x.k.nT||0),0), calda=sel.reduce((s,x)=>s+(x.k.calda||0),0);
@@ -954,7 +956,7 @@ function vAcomp(){
     ${lst.map(({f,k,inc},n)=>`<div class="ac-p ${inc?"":"off"}">
       <div class="ac-h"><label class="ac-chk"><input type="checkbox" data-acinc="${esc(f.key)}" ${inc?"checked":""} aria-label="Incluir ${esc(f.nome)}"><b>${esc(f.fazenda?f.fazenda+" · ":"")}${esc(f.nome)}</b></label>
         <span class="mono">${fmtHa(f.ha)} ha</span></div>
-      ${inc?`<div class="ac-v">${f.rec.porBomba?`<span class="note">Aplicação localizada: ${dec(f.rec.bombasHa)?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:"sem bombas/ha na recomendação, volume do pasto não calculado"}</span>`:
+      ${inc?`<div class="ac-v"><label class="f">Área a aplicar (ha)<input id="ach-${n}" class="mono" data-acph="${esc(f.key)}" inputmode="decimal" value="${esc(d.pastos[f.key]?.ha||"")}" placeholder="${esc(fmtHa(f.haOrig??f.ha))}">${f.haOrig!=null?`<small class="note">Levantamento: ${fmtHa(f.haOrig)} ha</small>`:""}</label>${f.rec.porBomba?`<span class="note">Aplicação localizada: ${dec(f.rec.bombasHa)?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:"sem bombas/ha na recomendação, volume do pasto não calculado"}</span>`:
         `<label class="f">Vazão (L/ha)<input id="acv-${n}" class="mono" data-acp="${esc(f.key)}" inputmode="decimal" value="${esc(d.pastos[f.key]?.vazao||"")}" placeholder="${esc(decStr((eq==="Drone"&&dec(f.rec.vazao))||dec(d.vazao)||""))||"informe"}"></label>`}
         <div class="ac-k"><span>Calda: <b class="mono">${k.calda?fmtN(k.calda,0)+" L":"—"}</b></span><span>${E.Un}s: <b class="mono">${caldasTxt(k,eq)}</b></span>${k.V&&k.T?`<span>Rende <b class="mono">${fmtN(k.T/k.V,2)} ha</b>/${E.un}</span>`:""}</div></div>
       <div class="tbl"><table><thead><tr><th>Ordem</th><th>Produto</th><th>Formulação</th><th class="r">Dose</th><th class="r">Por ${E.un}${k.T?` (${fmtN(k.T,0)} L)`:""}</th>${k.ult?`<th class="r">Última (${fmtN(k.ult,0)} L)</th>`:""}<th class="r">Previsto no ${prev?"perfil":"pasto"}</th></tr></thead><tbody>
@@ -967,7 +969,7 @@ function vAcomp(){
     ${tot.map(t=>{ const e=embalagem(t.produto); return `<tr><td>${esc(t.produto)}</td><td class="r">${t.vol==null?"anotar a campo":fmtN(t.vol,t.vol<10?2:1)+" "+t.un}</td><td class="r">${t.vol==null?"—":e?`${Math.ceil(t.vol/e-1e-9)} × ${fmtDose(e)} ${t.un}`:"—"}</td></tr>`; }).join("")}</tbody></table></div></section>`:""}
   <p class="note">A ficha impressa traz a sequência de preparo de cada pasto (só com os produtos dele) e espaços para anotar ${eq==="Drone"?"cada calda e cada voo":"cada "+E.un} (data, hora, pH, temperatura, umidade, vento e área aplicada).</p>`;
 }
-function acompDados(){ const d=S.draft; const pastos={}; Object.entries(d.pastos).forEach(([k,v])=>pastos[k]={inc:v.inc!==false,vazao:dec(v.vazao)});
+function acompDados(){ const d=S.draft; const pastos={}; Object.entries(d.pastos).forEach(([k,v])=>pastos[k]={inc:v.inc!==false,vazao:dec(v.vazao),ha:dec(v.ha)});
   const form={}; Object.entries(d.form||{}).forEach(([k,v])=>{ if(v) form[k]=v; });
   return {data:d.data||"",equipamento:d.equipamento,modelo:d.modelo||"",operador:d.operador||"",vazao:dec(d.vazao),tanque:dec(d.tanque),gota:d.gota||"",rotacao:d.rotacao||"",bico:d.bico||"",obs:d.obs||"",form,pastos,atualizado:new Date().toISOString()}; }
 async function salvarAcomp(silent){
@@ -977,7 +979,7 @@ async function salvarAcomp(silent){
 async function gerarFichaPdf(){
   if(!window.jspdf?.jsPDF){ toast("O gerador de PDF não carregou. Recarregue a página e tente de novo."); return; }
   const c=cliente(S.view.id)||{}, d=S.draft, cfg=relDe(c), eq=d.equipamento, E=EQ_INFO[eq]||EQ_INFO.Drone, prev=c.tipo==="previo";
-  const lst=fontesAcomp(c).filter(f=>d.pastos[f.key]?.inc!==false).map(f=>({f,k:calcAcomp(f,d)}));
+  const lst=haAplicar(fontesAcomp(c),d).filter(f=>d.pastos[f.key]?.inc!==false).map(f=>({f,k:calcAcomp(f,d)}));
   if(!lst.length){ toast("Escolha pelo menos um pasto."); return; }
   if(!dec(d.tanque)){ toast("Informe o volume do "+(eq==="Drone"?"misturador":"tanque")+"."); document.getElementById("ac-tanque")?.focus(); return; }
   if(S.dirty) await salvarAcomp(true);
@@ -1029,7 +1031,7 @@ async function gerarFichaPdf(){
     const head=[["Ordem","Produto","Formulação","Dose",`Por ${E.un} (${fmtN(dec(d.tanque),0)} L)`,...(multiUlt?["Última "+E.un]:[]),`Previsto no ${prev?"perfil":"pasto"}`,"Usado"]];
     const body=[]; const ncol=head[0].length;
     lst.forEach(({f,k})=>{
-      const info=[`${f.fazenda?f.fazenda+" · ":""}${f.nome}`,`${fmtHa(f.ha)} ha`,k.V?(f.rec.porBomba?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:`Vazão ${vz(k.V)}`):"Vazão: ______ L/ha",k.calda?`Calda ${fmtN(k.calda,0)} L`:"",k.nT?`${caldasTxt(k,eq)}`:"",k.V&&k.T?`rende ${fmtN(k.T/k.V,2)} ha/${E.un}`:""].filter(Boolean).join("   ·   ");
+      const info=[`${f.fazenda?f.fazenda+" · ":""}${f.nome}`,`${fmtHa(f.ha)} ha${f.haOrig!=null?` (levantamento ${fmtHa(f.haOrig)} ha)`:""}`,k.V?(f.rec.porBomba?`${fmtDose(dec(f.rec.bombasHa))} bombas/ha (${fmtN(k.V,0)} L/ha)`:`Vazão ${vz(k.V)}`):"Vazão: ______ L/ha",k.calda?`Calda ${fmtN(k.calda,0)} L`:"",k.nT?`${caldasTxt(k,eq)}`:"",k.V&&k.T?`rende ${fmtN(k.T/k.V,2)} ha/${E.un}`:""].filter(Boolean).join("   ·   ");
       body.push([{content:info,colSpan:ncol,styles:{fontStyle:"bold",fillColor:[220,232,216],textColor:INK,fontSize:8,halign:"left"}}]);
       body.push(["1º",{content:AGUA_TXT,colSpan:ncol-1,styles:{fontStyle:"normal"}}]);
       k.itens.forEach((i,j)=>i.vazio?body.push([`${j+2}º`,i.produto,formNome(i),{content:"____ "+i.u+(f.rec.porBomba?"/bomba":"/ha"),styles:{halign:"right",textColor:MUT}},"",...(multiUlt?[""]:[]),"",""]):body.push([`${j+2}º`,i.produto,formNome(i),R(doseTxt(i,f.rec).replace(` ${BOMBA} L`,"")),R(qtd(i.tq,i.u)),...(multiUlt?[R(k.ult?qtd(i.ul,i.u)+` (${fmtN(k.ult,0)} L)`:"—")]:[]),R(i.prev!=null?fmtN(i.prev,i.prev<10?2:1)+" "+i.uc:"—"),""]));
@@ -1124,7 +1126,7 @@ document.addEventListener("input", e=>{
   if(t.id==="imp-faz"&&S.importing){ S.importing.fazenda=t.value; return; }
   if(t.id==="imp-nome"&&S.importing){ S.importing.nome=t.value; return; }
   if(!S.draft) return;
-  if(S.view.name==="acomp"){ if(t.dataset.ac){ S.draft[t.dataset.ac]=t.value; } else if(t.dataset.acp!=null){ S.draft.pastos[t.dataset.acp].vazao=t.value; } else if(t.dataset.acf!=null){ S.draft.form[t.dataset.acf]=t.value; } else if(!t.dataset.acinc) return; else return; S.dirty=true; if(t.dataset.ac==="obs"||t.dataset.ac==="modelo"||t.dataset.ac==="operador"||t.dataset.ac==="gota"||t.dataset.ac==="bico"||t.dataset.ac==="rotacao"||t.dataset.ac==="data") bar(); else render(); return; }
+  if(S.view.name==="acomp"){ if(t.dataset.ac){ S.draft[t.dataset.ac]=t.value; } else if(t.dataset.acp!=null){ S.draft.pastos[t.dataset.acp].vazao=t.value; } else if(t.dataset.acph!=null){ S.draft.pastos[t.dataset.acph].ha=t.value; } else if(t.dataset.acf!=null){ S.draft.form[t.dataset.acf]=t.value; } else if(!t.dataset.acinc) return; else return; S.dirty=true; if(t.dataset.ac==="obs"||t.dataset.ac==="modelo"||t.dataset.ac==="operador"||t.dataset.ac==="gota"||t.dataset.ac==="bico"||t.dataset.ac==="rotacao"||t.dataset.ac==="data") bar(); else render(); return; }
   if(t.dataset.f){ S.draft[t.dataset.f]=t.dataset.f==="uf"?t.value.toUpperCase():t.value; S.dirty=true; bar(); if(t.dataset.f==="areaHa") updRec(); if(t.dataset.f==="modalidade"){ ajustarModo(); render(); } }
   else if(t.dataset.r!=null){ const r=S.draft.rec.itens[+t.dataset.r]; r[t.dataset.k]=t.value;
     if(t.dataset.k==="produto"){ const p=S.produtos.find(x=>x.nome===t.value); if(p){ r.unidade=S.draft.rec.porBomba?unidBomba(p.unidade||"L"):(p.unidade||"L"); r.produtoId=p.id; } S.dirty=true; render(); return; }
