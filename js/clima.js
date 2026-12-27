@@ -32,6 +32,7 @@
     return {...v, falhou:[!ok(c)&&"chuva",!ok(a)&&"NASA"].filter(Boolean)}; }
 
   /* Veranico: 10 ou mais dias seguidos com menos de 5 mm por dia. Atenção: de 7 a 9 dias. */
+  const TIT=[["ok","Sem sinal de veranico"],["warn","Atenção: confirme antes de programar"],["bad","Risco de veranico: avalie adiar"]];
   const REGRAS=[{lim:5,at:7,ver:10}];
   function seqs(l,lim){ const o=[]; let u=null; l.forEach((x,i)=>{ if(x.mm<lim){ if(u) u.fim=i; else o.push(u={ini:i,fim:i}); } else u=null; }); return o; }
   // de/ate: trecho avaliado. A sequência conta os dias anteriores, mas precisa ter 3 dias dentro do trecho.
@@ -46,7 +47,7 @@
 
   function frase(q,bom){ if(!q.n) return bom; const t=`${q.dias} dias seguidos com menos de ${q.lim} mm (${dm(q.ini)} a ${dm(q.fim)})`; return q.ver?(q.acabou?`Veranico que já terminou: ${t}`:`Veranico: ${t}`):`Atenção: ${t}`; }
   function htmlChuva(v){ const o=analisar(v); if(!o) return `<p class="note">Chuva dos 15 dias indisponível agora. Atualize com internet.</p>`;
-    const T=[["ok","Sem sinal de veranico"],["warn","Atenção: confirme antes de programar"],["bad","Risco de veranico: avalie adiar"]][o.n], todos=[...o.pas,...o.fut], mx=Math.max(10,...todos.map(x=>x.mm));
+    const T=TIT[o.n], todos=[...o.pas,...o.fut], mx=Math.max(10,...todos.map(x=>x.mm));
     const bar=(x,c)=>`<div class="${c}" title="${dm(x.d)}: ${n1(x.mm)} mm"><i style="height:${Math.max(2,x.mm/mx*64).toFixed(0)}px"></i></div>`;
     const lado=(t,l,tot,q,bom)=>`<div class="cl-l"><span>${t}</span><b>${n1(tot)} mm</b><p class="${q.n?"n"+q.n:""}">${frase(q,bom)}</p></div>`;
     return `<div class="cl-v ${T[0]}">${T[1]}</div>
@@ -58,18 +59,26 @@
     const l=v.nasa, u=l[l.length-1], a=l[0]; const dif=(x,y)=>{ const d=Math.round((x-y)*100); return d>=3?"subindo":d<=-3?"caindo":"estável"; }, pc=x=>Math.round(x*100)+"%";
     return `<div class="cl-2"><div class="cl-l"><span>Superfície</span><b>${pc(u.sup)}</b><p>${dif(u.sup,a.sup)} desde ${dm(a.d)}</p></div><div class="cl-l"><span>Zona da raiz</span><b>${pc(u.raiz)}</b><p>${dif(u.raiz,a.raiz)} desde ${dm(a.d)}</p></div></div>
     <p class="note cl-leg">NASA, até ${dm(u.d)}. 0% = seco, 100% = encharcado. Média de uma região de cerca de 50 km, não do pasto.</p>`; }
-  function corpo(k,est){ const [la,lo]=k.split(","), v=ler(k);
+  /* Resumo para a ficha de aplicação (tela e PDF). Consulta com internet; sem internet usa o guardado, se tiver até 3 dias. */
+  const VELHO=3*864e5;
+  async function resumo(ct,max=15000){ const k=chave(ct[1],ct[0]), [la,lo]=k.split(",");
+    try{ if(navigator.onLine!==false) await Promise.race([buscar(la,lo),new Promise(f=>setTimeout(f,max))]); }catch(e){}
+    const v=ler(k); if(!v||!v.chuvaEm||Date.now()-v.chuvaEm>VELHO) return null; const o=analisar(v); if(!o) return null;
+    const curta=q=>!q.n?"Sem sequência seca":`${q.dias} dias seguidos < ${q.lim} mm\n${dm(q.ini)} a ${dm(q.fim)}`, u=v.nasa&&v.nasa[v.nasa.length-1];
+    return {n:o.n, titulo:TIT[o.n][1], tp:n1(o.tp)+" mm", tf:n1(o.tf)+" mm", np:o.p.n, nf:o.f.n, fp:curta(o.p), ff:curta(o.f), pas:o.pas, fut:o.fut, dp:o.pas.length, df:o.fut.length,
+      em:new Date(v.chuvaEm).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"}), solo:u?{sup:Math.round(u.sup*100),raiz:Math.round(u.raiz*100),ate:dm(u.d)}:null}; }
+  function corpo(k,est,mini){ const [la,lo]=k.split(","), v=ler(k);
     const t=v&&v.chuvaEm;
     const wd=new Date(Date.now()-5*864e5), W=`https://worldview.earthdata.nasa.gov/?v=${(+lo-2).toFixed(2)},${(+la-2).toFixed(2)},${(+lo+2).toFixed(2)},${(+la+2).toFixed(2)}&l=Reference_Labels_15m,Reference_Features_15m,SMAP_L4_Analyzed_Surface_Soil_Moisture&t=${wd.getFullYear()}-${p2(wd.getMonth()+1)}-${p2(wd.getDate())}`;
-    return `<div class="row spread"><h2>Clima e umidade</h2><button type="button" data-clima="${k}" ${est==="busca"?"disabled":""}>${est==="busca"?"Buscando…":v?"Atualizar":"Consultar"}</button></div>
+    return `<div class="row spread"><h2>${mini?esc(mini):"Clima e umidade"}</h2><button type="button" data-clima="${k}" ${est==="busca"?"disabled":""}>${est==="busca"?"Buscando…":v?"Atualizar":"Consultar"}</button></div>
     ${est&&est!=="busca"?`<p class="chip warn" style="align-self:flex-start">${esc(est)}</p>`:""}
     ${v?`${htmlChuva(v)}<h3>Umidade do solo</h3>${htmlSolo(v)}
     <p class="note cl-leg">${t?`Chuva consultada em ${new Date(t).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",hour:"2-digit",minute:"2-digit"})}. `:""}Confirme a campo e siga a bula.<br>Fontes: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> e <a href="https://power.larc.nasa.gov/" target="_blank" rel="noopener">NASA POWER</a> (CC BY 4.0). <a href="${W}" target="_blank" rel="noopener">Ver mapa no NASA Worldview</a></p>`
     :`<p class="note">Mostra a chuva dos últimos 15 dias e a prevista para os próximos 15, para identificar solo seco ou veranico. Precisa de internet; depois fica guardado no aparelho.</p>`}`; }
-  function html(ct){ if(!ct||!isFinite(ct[0])||!isFinite(ct[1])) return ""; const k=chave(ct[1],ct[0]); return `<section class="card section clima" data-clima-box="${k}">${corpo(k)}</section>`; }
-  function pinta(k,est){ document.querySelectorAll(`[data-clima-box="${k}"]`).forEach(e=>{ e.innerHTML=corpo(k,est); }); }
+  function html(ct,titulo){ if(!ct||!isFinite(ct[0])||!isFinite(ct[1])) return ""; const k=chave(ct[1],ct[0]); return `<section class="card section clima" data-clima-box="${k}" data-clima-tit="${esc(titulo||"")}">${corpo(k,"",titulo)}</section>`; }
+  function pinta(k,est){ document.querySelectorAll(`[data-clima-box="${k}"]`).forEach(e=>{ e.innerHTML=corpo(k,est,e.dataset.climaTit); }); }
   document.addEventListener("click",async e=>{ 
     const b=e.target.closest("[data-clima]"); if(!b) return; const k=b.dataset.clima, [la,lo]=k.split(","); pinta(k,"busca");
     const v=await buscar(la,lo); pinta(k, v.falhou&&v.falhou.length?`Não consegui atualizar: ${v.falhou.join(" e ")}. ${ler(k)?"Mostrando o que está guardado.":"Verifique a internet e tente de novo."}`:""); });
-  window.Clima={html,_lerNasa:lerNasa,_analisar:analisar};
+  window.Clima={html,resumo,_lerNasa:lerNasa,_analisar:analisar};
 })();

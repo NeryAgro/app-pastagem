@@ -153,7 +153,7 @@ function go(view){
   if(view.name==="ajustes"){ S.draft={config:{empresa:"",responsavel:"",registro:"",telefone:"",email:"",...S.config},produtos:S.produtos.map(p=>({...p})),removidos:[]}; }
   if(view.name==="proposta"){ const c=cliente(view.id)||{}; const pr=c.proposta||{};
     const precos={}; Object.entries(pr.precos||{}).forEach(([k,v])=>precos[k]=decStr(v));
-    S.draft={precos,safra:pr.safra||safraAtual(),data:pr.data||today(),validade:pr.validade||"15 dias",pagamento:pr.pagamento||"",obsTec:pr.obsTec||"",obsCom:pr.obsCom||"",excluir:pr.excluir||[]}; }
+    S.draft={precos,safra:pr.safra||safraAtual(),data:pr.data||today(),validade:pr.validade||"15 dias",pagamento:pr.pagamento||"",obsTec:pr.obsTec||"",obsCom:pr.obsCom||"",clima:!!pr.clima,excluir:pr.excluir||[]}; }
   if(view.name==="lista") S.draft=null;
   S.view=view; render(); window.scrollTo(0,0);
 }
@@ -516,6 +516,7 @@ function resumo(lista,pr){
   itens.forEach(i=>{ i.emb=embalagem(i.produto); i.volArr=arredonda(i.volume,i.emb); });
   return {itens,total,ha,medio:ha?total/ha:0};
 }
+const fonteProp=p=>({key:p.id,nome:p.nome||"Pasto",fazenda:p.fazenda||""});
 function vProposta(){
   const c=cliente(S.view.id)||{}, d=S.draft, rows=propPastos(S.view.id);
   const inc=rows.filter(r=>r.inc).map(r=>r.p); const pr=d.precos; const rs=resumo(inc,pr);
@@ -538,7 +539,9 @@ function vProposta(){
       <label class="f full">Considerações técnicas gerais<textarea id="pp-tec" data-pp="obsTec" placeholder="Aparece no início da recomendação técnica">${esc(d.obsTec)}</textarea></label>
       <label class="f full">Observações comerciais<textarea id="pp-com" data-pp="obsCom" placeholder="Frete, entrega, condições especiais">${esc(d.obsCom)}</textarea></label>
     </div>
+    ${window.Clima?`<label class="check"><input type="checkbox" id="pp-clima" ${d.clima?"checked":""}> Mostrar clima e previsão de chuvas no PDF (resumo por fazenda)</label>`:""}
   </section>
+  ${d.clima?climaTela(c,inc.map(fonteProp)):""}
   <section class="card section">
     <div class="row spread"><h2>Pastos no relatório</h2>${semRec?`<span class="chip warn">${semRec} sem recomendação</span>`:""}</div>
     <div class="tbl"><table><thead><tr><th></th><th>Fazenda / pasto</th><th class="r">Área (ha)</th><th class="r">R$/ha</th><th class="r">Total</th></tr></thead><tbody>
@@ -551,7 +554,7 @@ function vProposta(){
 }
 async function salvarProposta(silent){
   const d=S.draft; const ref=db.collection("clientes").doc(S.view.id);
-  try{ await ref.update({proposta:{precos:Object.fromEntries(Object.entries(d.precos||{}).map(([k,v])=>[k,dec(v)]).filter(([k,v])=>v!=null)),safra:d.safra||"",data:d.data||"",validade:d.validade||"",pagamento:d.pagamento||"",obsTec:d.obsTec||"",obsCom:d.obsCom||"",excluir:d.excluir||[]}}); S.dirty=false; if(!silent) toast("Proposta salva"); bar(); return true; }
+  try{ await ref.update({proposta:{precos:Object.fromEntries(Object.entries(d.precos||{}).map(([k,v])=>[k,dec(v)]).filter(([k,v])=>v!=null)),safra:d.safra||"",data:d.data||"",validade:d.validade||"",pagamento:d.pagamento||"",obsTec:d.obsTec||"",obsCom:d.obsCom||"",clima:!!d.clima,excluir:d.excluir||[]}}); S.dirty=false; if(!silent) toast("Proposta salva"); bar(); return true; }
   catch(e){ toast("Não foi possível salvar a proposta."); return false; }
 }
 
@@ -870,6 +873,31 @@ function fontesAcomp(c){
   if(c.tipo==="previo") return perfisSalvos(c.previo).map((p,i)=>({key:"perfil-"+i,nome:p.nome||`Perfil ${i+1}`,fazenda:"",ha:dec(p.ha)||0,rec:p.rec||{},modalidade:p.modalidade||""})).filter(f=>temRecPrevio(f.rec));
   return pastosDe(c.id).filter(temRec).map(p=>({key:p.id,nome:p.nome||"Pasto",fazenda:p.fazenda||"",ha:+p.areaHa||0,rec:p.rec||{},modalidade:p.modalidade||""}));
 }
+// Um ponto por fazenda para o resumo de chuvas: a chuva cobre uma região maior que a fazenda, então basta uma área com KML.
+function fazendasClima(c,fs){ const nk=t=>(t||"").trim().toLowerCase(), m=new Map(); fs.forEach(f=>{ const k=nk(f.fazenda); if(!m.has(k)) m.set(k,{nome:(f.fazenda||"").trim(),keys:[]}); m.get(k).keys.push(f.key); });
+  const val=a=>a&&Array.isArray(a.poligono)&&a.poligono.length>=3, ps=c.tipo==="previo"?[]:pastosDe(c.id), bib=S.biblio.filter(a=>a.clienteId===c.id&&val(a));
+  return [...m.entries()].map(([k,z])=>{ const da=ps.filter(p=>nk(p.fazenda)===k).sort((a,b)=>z.keys.includes(b.id)-z.keys.includes(a.id));
+    const a=da.flatMap(p=>areasDe(p)).find(val)||bib.find(x=>nk(x.fazenda)===k)||(m.size===1?bib.find(x=>!k||!nk(x.fazenda)):null);
+    return {nome:z.nome,ct:a?centroid(a.poligono):null}; }); }
+// Faixa de chuvas de cada fazenda nos PDFs (ficha de aplicação e proposta). Devolve a posição vertical final.
+function climaPdf(doc,clima,{M,CW,y,cabe,cli}){ const INK=[24,32,26], MUT=[93,106,96], SOFT=[234,238,232];
+      const COR=[[61,122,46],[168,100,0],[179,38,30]], FUN=[[226,238,219],[251,239,217],[248,225,222]], k=CW/190, X1=M+3, X2=M+61*k, X3=M+103*k, X4=M+147*k, CX=CW-150*k, H=15;
+      const cabeT=(t,w)=>doc.splitTextToSize(t,w);
+      clima.forEach(z=>{ y=cabe(H+7,y); const r=z.r; doc.setFillColor(...(r?FUN[r.n]:SOFT)); doc.roundedRect(M,y,CW,H,1.2,1.2,"F");
+        doc.setFont("helvetica","bold"); doc.setFontSize(8.5); doc.setTextColor(...INK); doc.text(cabeT(z.nome||cli||"Fazenda",54*k)[0],X1,y+4.8);
+        if(!r){ doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(...MUT); doc.text(z.ct?"Chuva não consultada. Gere o PDF com internet para incluir.":"Sem área com KML nesta fazenda: resumo de chuvas não disponível.",X1,y+10); y+=H+1.5; return; }
+        doc.setFontSize(8); doc.setTextColor(...COR[r.n]); doc.text(cabeT(r.titulo,54*k),X1,y+9);
+        [[X2,`Últimos ${r.dp} dias`,r.tp,r.fp,r.np],[X3,`Próximos ${r.df} dias`,r.tf,r.ff,r.nf]].forEach(([x,t,v,f,n])=>{ doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(...MUT); doc.text(t,x,y+3.8);
+          doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text(v,x,y+8);
+          doc.setFont("helvetica",n?"bold":"normal"); doc.setFontSize(6.5); doc.setTextColor(...(n?COR[n]:INK)); doc.text(cabeT(f,40*k),x,y+11); });
+        const ds=[...r.pas,...r.fut], mx=Math.max(10,...ds.map(q=>q.mm)), bw=(CX-1)/ds.length, yb=y+H-4; ds.forEach((q,i)=>{ const h=Math.max(.3,q.mm/mx*9), fu=i>=r.pas.length; doc.setFillColor(...(!fu?[47,111,176]:i-r.pas.length<7?[61,143,90]:[150,195,165])); doc.rect(X4+i*bw+(fu?1:0),yb-h,bw*.78,h,"F"); });
+        doc.setDrawColor(...INK); doc.setLineWidth(.25); const xh=X4+r.pas.length*bw+.4; doc.line(xh,y+1.5,xh,yb);
+        doc.setFont("helvetica","normal"); doc.setFontSize(5.8); doc.setTextColor(...MUT); const dd=q=>q.d.slice(6,8)+"/"+q.d.slice(4,6); if(r.pas.length) doc.text(dd(r.pas[0]),X4,yb+2.8); doc.text("Hoje",xh,yb+2.8,{align:"center"}); doc.text(dd(r.fut[r.fut.length-1]),X4+CX,yb+2.8,{align:"right"});
+        y+=H+2.6; doc.setFontSize(6.3); { const ls=cabeT(`Consulta em ${r.em}.${r.solo?` Umidade do solo (NASA, até ${r.solo.ate}): superfície ${r.solo.sup}%, raiz ${r.solo.raiz}%.`:""} Barras claras: previsão menos segura. Confirme a campo. Fontes: Open-Meteo${r.solo?" e NASA POWER":""}.`,CW); doc.text(ls,M,y); y+=ls.length*2.5; } });
+  return y; }
+// Consulta uma vez por fazenda; se nenhuma tiver KML devolve lista vazia e o PDF sai sem o bloco.
+async function climaFazendas(c,fs){ if(!window.Clima) return []; try{ const l=await Promise.all(fazendasClima(c,fs).map(async z=>({...z,r:z.ct?await window.Clima.resumo(z.ct):null}))); return l.some(z=>z.ct)?l:[]; }catch(e){ console.warn("clima",e); return []; } }
+function climaTela(c,fs){ return window.Clima?fazendasClima(c,fs).map(z=>{ const t="Chuvas na fazenda"+(z.nome?" "+z.nome.replace(/^fazenda\s+/i,""):""); return z.ct?window.Clima.html(z.ct,t):`<section class="card section"><h2>${esc(t)}</h2><p class="note">Sem área com KML. Importe o KML de um pasto desta fazenda para o resumo de chuvas sair no PDF.</p></section>`; }).join(""):""; }
 function equipDe(fs){ const m=fs.map(f=>f.modalidade).join(" "); return /drone/i.test(m)?"Drone":/trator/i.test(m)?"Trator":/aérea|avi/i.test(m)?"Avião":fs.length&&fs.every(f=>ehLocal(f.modalidade))?"Costal":"Drone"; }
 function draftAcomp(c){ const a=c.acomp||{}; const fs=fontesAcomp(c); const eq=a.equipamento||equipDe(fs);
   const vz=eq==="Drone"?fs.map(f=>dec(f.rec.vazao)).find(v=>v):null;
@@ -924,6 +952,7 @@ function vAcomp(){
   <div><button class="crumb" data-a="voltar-cliente-acomp">← ${esc(c.nome||"Cliente")}</button></div>
   <div><div class="eyebrow">Acompanhamento a campo</div><h1>Ficha de aplicação</h1></div>
   <div class="money"><div><b>${sel.length}</b><span>${prev?"perfis":"pastos"} na ficha</span></div><div><b>${fmtHa(ha)}</b><span>hectares</span></div><div><b>${calda?fmtN(calda,0)+" L":"—"}</b><span>calda total</span></div><div><b>${nT||"—"}</b><span>${E.un}s de ${T?fmtN(T,0)+" L":"—"}</span></div></div>
+  ${climaTela(c,sel.length?sel.map(x=>x.f):fs)}
   <section class="card section">
     <h2>Equipamento</h2>
     <div class="f full"><span>Tipo de equipamento</span><div class="seg" role="group">${EQUIP.map(o=>`<button type="button" data-a="ac-equip" data-v="${esc(o)}" aria-pressed="${o===eq}">${esc(o)}</button>`).join("")}</div></div>
@@ -985,6 +1014,8 @@ async function gerarFichaPdf(){
   if(!lst.length){ toast("Escolha pelo menos um pasto."); return; }
   if(!dec(d.tanque)){ toast("Informe o volume do "+(eq==="Drone"?"misturador":"tanque")+"."); document.getElementById("ac-tanque")?.focus(); return; }
   if(S.dirty) await salvarAcomp(true);
+  S.gerando=window.Clima?"Consultando as chuvas…":"Montando a ficha…"; bar();
+  const clima=await climaFazendas(c,lst.map(x=>x.f));
   S.gerando="Montando a ficha…"; bar();
   try{
     const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
@@ -1007,6 +1038,8 @@ async function gerarFichaPdf(){
     const vz=v=>v?fmtN(v,v%1?1:0)+" L/ha":"";
 
     header(); y=22;
+    // 0) chuvas por fazenda (15 dias passados e 15 próximos)
+    if(clima.length){ tit(clima.length>1?"CHUVAS NAS FAZENDAS":"CHUVAS NA FAZENDA"); y=climaPdf(doc,clima,{M,CW,y,cabe:(h,at)=>{ y=at; precisa(h); return y; },cli:c.nome})+1; }
     // 1) identificação + equipamento (esquerda) e condições adequadas (direita)
     const LWc=118, RX=M+LWc+4, RW=CW-LWc-4;
     const vazoes=[...new Set(lst.map(x=>x.k.V).filter(Boolean).map(v=>+v.toFixed(1)))];
@@ -1162,6 +1195,7 @@ document.addEventListener("change", async e=>{
     }catch(err){ toast("Não consegui ler essa imagem. Use PNG ou JPG."); }
     return; }
   if(t.dataset.acinc&&S.draft?.pastos){ S.draft.pastos[t.dataset.acinc].inc=t.checked; S.dirty=true; render(); return; }
+  if(t.id==="pp-clima"&&S.draft){ S.draft.clima=t.checked; S.dirty=true; render(); return; }
   if(t.id==="pv-mostrar"&&S.draft){ S.draft.mostrarPrecos=t.checked; S.dirty=true; bar(); return; }
   if(t.dataset.inc&&S.draft){ const ex=new Set(S.draft.excluir); t.checked?ex.delete(t.dataset.inc):ex.add(t.dataset.inc); S.draft.excluir=[...ex]; S.dirty=true; render(); return; }
   if(t.id==="bk-imp"){ const f=t.files[0]; t.value=""; if(!f) return;
@@ -1348,6 +1382,7 @@ async function gerarPdf(){
   const lista=propPastos(S.view.id).filter(r=>r.inc).map(r=>r.p);
   if(!lista.length){ toast("Nenhum pasto com recomendação selecionado."); return; }
   if(S.dirty) await salvarProposta(true);
+  let clima=[], semClima=false; if(d.clima){ S.gerando="Consultando as chuvas…"; bar(); const fz=await climaFazendas(c,lista.map(fonteProp)); clima=fz.filter(z=>z.r); semClima=!fz.length||fz.some(z=>z.ct&&!z.r); } // na proposta só entram as fazendas com dados
   S.gerando="Preparando mapas e fotos…"; bar();
   try{
     const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
@@ -1388,6 +1423,7 @@ async function gerarPdf(){
       y+=23; }); y+=4; };
     const vt=volTot(rs.itens);
     caixas([[["Pastos",String(lista.length)],["Área total",fmtHa(rs.ha)+" ha"]],[["Investimento total",brl(rs.total),true],["Custo médio por hectare",brl(rs.medio)+"/ha",true]]]);
+    if(clima.length){ precisa(34); h1("Clima e previsão de chuvas"); y=climaPdf(doc,clima,{M,CW,y,cabe:(h,at)=>{ y=at; precisa(h); return y; },cli:c.nome})+4; }
     if(d.obsTec){ h1("Considerações técnicas"); para(d.obsTec); }
 
     // 1. diagnóstico
@@ -1483,7 +1519,7 @@ async function gerarPdf(){
     try{ const rs=resumo(lista,d.precos); if(window.__guardarPdf) window.__guardarPdf({blob,nome,clienteId:S.view.id,clienteNome:c.nome||"",safra:d.safra||"",pastos:lista.length,areaHa:+rs.ha.toFixed(2),total:+rs.total.toFixed(2)}); }catch(e){ console.warn(e); }
     if(!downloads){ toast("Download não disponível nesta visualização."); return; }
     S.gerando="Confirme o download…"; bar();
-    try{ await downloads.save({filename:nome,data:blob}); toast("PDF salvo"); }
+    try{ await downloads.save({filename:nome,data:blob}); toast(semClima?"PDF salvo, mas faltou a chuva de alguma fazenda (sem KML ou sem internet)":"PDF salvo"); }
     catch(e){ if(e?.code!=="declined") toast("Não foi possível salvar o PDF: "+(e?.message||e?.code||"erro")); }
   }catch(e){ console.error(e); toast("Erro ao gerar o PDF: "+(e?.message||"desconhecido")); }
   finally{ S.gerando=null; bar(); }
