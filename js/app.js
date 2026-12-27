@@ -290,6 +290,7 @@ function vPasto(){
     <div class="list">${areas.map((x,i)=>`<div class="arow"><span class="num">${i+1}</span><input id="ar-${i}" data-area="${i}" value="${esc(x.nome)}" aria-label="Nome da área ${i+1}"><span class="mono">${fmtHa(x.areaHa)} ha</span><button class="ghost x" data-a="rm-area" data-i="${i}" aria-label="Remover área ${i+1}">✕</button></div>`).join("")}</div>
     <p class="note">A área do pasto é a soma das áreas importadas. Você pode corrigir o valor no campo Área (ha) se precisar.</p>`})():`<p class="note">No Field Area Measure, exporte a área medida em KML ou KMZ e importe aqui. Pode importar vários arquivos para o mesmo pasto; a área em hectares é somada automaticamente.</p>`}
   </section>
+  ${areas.length&&window.Clima?window.Clima.html(centroid(areas.map(x=>x.poligono).flat())):""}
 
   <section class="card section">
     <h2>Pastagem</h2>
@@ -397,6 +398,7 @@ function vAreas(){
       <label class="f" style="grid-column:1/-1">Descrição<input id="ba-${a.id}-d" data-bib="${a.id}" data-k="descricao" value="${esc(a.descricao)}"></label>
     </div>
     <div class="row"><span class="note">${esc(a.arquivo||"")}${a.criadoEm?" · importado em "+fmtDate(a.criadoEm.slice(0,10)):""}</span><button class="danger ${S.armed==="bib-"+a.id?"armed":""}" data-a="excluir-area" data-id="${a.id}" style="min-height:34px;padding:4px 10px;font-size:13px;margin-left:auto">${S.armed==="bib-"+a.id?"Confirmar exclusão":"Excluir"}</button></div>
+    ${window.Clima&&a.poligono?.length>=3?`<details class="clima-lib"><summary>Clima e umidade</summary>${window.Clima.html(centroid(a.poligono))}</details>`:""}
   </div></div>`).join(""):`<div class="card empty"><b>${q?"Nenhuma área encontrada":"Nenhuma área guardada"}</b>${q?"Tente outro termo.":"Importe os KMLs exportados do Field Area Measure."}</div>`}</div>`;
 }
 // Dados das áreas importadas antes de guardar: nome (do KML), cliente (escrever ou escolher), fazenda e descrição (opcional).
