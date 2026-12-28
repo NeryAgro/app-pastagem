@@ -720,6 +720,17 @@ async function salvarPrevio(silent){
   try{ await db.collection("clientes").doc(S.view.id).update({previo:previoDados()}); S.dirty=false; if(!silent) toast("Orçamento salvo"); bar(); return true; }
   catch(e){ toast("Não foi possível salvar o orçamento."); return false; }
 }
+/* ---------- PDF sem página quase em branco (vale para proposta, orçamento prévio e ficha) ---------- */
+const PG_MIN = 110; // mm: página que termina antes disso conta como quase em branco
+// k = espaço das tabelas; fim / meio = leva o bloco final inteiro para a página seguinte (meio: a partir de outro ponto)
+const PDF_AJUSTES = [{k:1},{k:.8},{k:.65},{k:1,fim:true},{k:.8,fim:true},{k:.65,fim:true},{k:1,meio:true},{k:.8,meio:true},{k:1.2},{k:1.2,fim:true},{k:1.2,meio:true}];
+// Monta o PDF, confere até onde cada página foi preenchida e, se alguma ficou quase vazia, remonta com outro ajuste. Fica com o melhor.
+async function pdfSemVazio(montar){ let melhor=null;
+  for(const aj of PDF_AJUSTES){ const r=await montar(aj); const min=r.tot>1?Math.min(...Array.from(r.fim,v=>v||0)):Infinity;
+    if(!melhor||min>melhor.min) melhor={...r,min}; if(min>=PG_MIN) break; }
+  if(melhor.min<PG_MIN) console.warn("PDF com página pouco preenchida",melhor.fim);
+  return melhor; }
+function memoFoto(){ const m=new Map(); return u=>{ if(!m.has(u)) m.set(u,fotoJpeg(u)); return m.get(u); }; }
 async function gerarPdfPrevio(){
   if(!window.jspdf?.jsPDF){ toast("O gerador de PDF não carregou. Recarregue a página e tente de novo."); return; }
   const c=cliente(S.view.id)||{}, cfg=relDe(c);
@@ -729,8 +740,10 @@ async function gerarPdfPrevio(){
   if(!perfis.length){ toast("Escolha pelo menos um produto com dose."); return; }
   const rs=resumoPrevio({...pv,perfis});
   S.gerando="Preparando fotos…"; bar();
+  const foto=memoFoto();
   try{
-    const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
+    const {jsPDF}=window.jspdf;
+    const {doc,tot}=await pdfSemVazio(async aj=>{ const doc=new jsPDF({unit:"mm",format:"a4"}), fim=[];
     const W=210,M=14,CW=W-2*M, BLUE=[20,83,45], INK=[24,32,26], MUT=[93,106,96], GREEN=[61,122,46], LINE=[213,219,210];
     const logo=window.LOGO_PNG||document.getElementById("logo").src; const LW=40, LH=LW*200/670;
     const linhaDir=`${c.nome||""} · Safra ${pv.safra}`;
@@ -740,18 +753,20 @@ async function gerarPdfPrevio(){
         try{ doc.addImage(cfg.logo,"PNG",W-M-lw,9.5+(bh-lh)/2,lw,lh); doc.text(linhaDir,W-M-lw-4,16,{align:"right"}); }
         catch(e){ doc.text([cfg.empresa||"",linhaDir],W-M,12,{align:"right"}); } }
       else doc.text([cfg.empresa||"",linhaDir],W-M,12,{align:"right"}); doc.setDrawColor(...LINE); doc.setLineWidth(.3); doc.line(M,21,W-M,21); };
-    const novaPagina=()=>{ doc.addPage(); header(); y=28; };
+    const marca=(at=y)=>{ const i=doc.internal.getCurrentPageInfo().pageNumber-1; fim[i]=Math.max(fim[i]||0,at); }; // até onde cada página foi preenchida
+    const novaPagina=()=>{ marca(); doc.addPage(); header(); y=28; };
     const precisa=h=>{ if(y+h>280) novaPagina(); };
     // mantém título + tabela juntos: se a tabela cabe numa página, só começa onde ela cabe inteira
-    const junto=(linhas,extra=0)=>{ const h=extra+9+(linhas+1)*8; precisa(h<=245?h:extra+40); };
+    // (com a página ainda quase vazia não pula: a tabela começa ali e continua na próxima)
+    const junto=(linhas,extra=0)=>{ const h=extra+9+(linhas+1)*8; precisa(h<=245&&y>=PG_MIN?h:Math.min(h,extra+40)); };
     const h1=t=>{ precisa(16); doc.setFont("helvetica","bold"); doc.setFontSize(14); doc.setTextColor(...BLUE); doc.text(t,M,y+6); y+=11; };
     const h2=t=>{ precisa(12); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text(t,M,y+4); y+=7; };
     const para=(t,size=9.5,color=INK,style="normal")=>{ if(!t) return; doc.setFont("helvetica",style); doc.setFontSize(size); doc.setTextColor(...color);
       doc.splitTextToSize(String(t),CW).forEach(l=>{ precisa(5); doc.text(l,M,y+4); y+=size*0.42+0.6; }); y+=1.5; };
-    const tabela=opts=>{ doc.autoTable({startY:y,margin:{left:M,right:M,top:28,bottom:18},theme:"grid",
-        styles:{font:"helvetica",fontSize:9,cellPadding:2,textColor:INK,lineColor:LINE,lineWidth:.2,overflow:"linebreak"},
+    const tabela=opts=>{ doc.autoTable({startY:y,margin:{left:M,right:M,top:28,bottom:18},theme:"grid",rowPageBreak:"avoid",showFoot:"lastPage",
+        styles:{font:"helvetica",fontSize:9,cellPadding:2*aj.k,textColor:INK,lineColor:LINE,lineWidth:.2,overflow:"linebreak"},
         headStyles:{fillColor:BLUE,textColor:255,fontStyle:"bold"},footStyles:{fillColor:[234,238,232],textColor:INK,fontStyle:"bold"},
-        alternateRowStyles:{fillColor:[247,249,246]},didDrawPage:()=>{ if(doc.internal.getCurrentPageInfo().pageNumber>1) header(); },...opts}); y=doc.lastAutoTable.finalY+6; };
+        alternateRowStyles:{fillColor:[247,249,246]},didDrawPage:h=>{ if(doc.internal.getCurrentPageInfo().pageNumber>1) header(); marca(h.cursor.y); },...opts}); y=doc.lastAutoTable.finalY+6*aj.k; };
     const R=t=>({content:t,styles:{halign:"right"}});
     const caixas=boxes=>{ const n=boxes.length, bw=(CW-3*(n-1))/n; precisa(24);
       boxes.forEach(([k,v,dest],i)=>{ const x=M+i*(bw+3); if(dest) doc.setFillColor(...BLUE); else doc.setFillColor(234,238,232); doc.roundedRect(x,y,bw,20,2,2,"F");
@@ -782,7 +797,7 @@ async function gerarPdfPrevio(){
       const kv=[["Modalidade",p.modalidade],["Vazão (drone)",rec.vazao?fmtDose(rec.vazao)+" L/ha":""],["Bombas/ha",pb?(nb?fmtDose(nb)+` bombas de ${BOMBA} L/ha`:"não estimado"):""],["Expectativa de controle",rec.expectativa]].filter(r=>r[1]);
       kv.forEach(([k,v])=>para(`${k}: ${v}`,9.5));
       const com=[], sem=[];
-      for(const w of p.daninhas){ const f=fotoDn(w.nome); if(f){ const im=await fotoJpeg(f.foto); if(im){ com.push({nome:w.nome.split(" | ")[0],cientifico:f.cientifico,...im}); continue; } } sem.push(w.nome.split(" | ")[0]); }
+      for(const w of p.daninhas){ const f=fotoDn(w.nome); if(f){ const im=await foto(f.foto); if(im){ com.push({nome:w.nome.split(" | ")[0],cientifico:f.cientifico,...im}); continue; } } sem.push(w.nome.split(" | ")[0]); }
       if(com.length||sem.length) h2("Plantas daninhas");
       if(com.length){ const cols=3, gap=4, fw=(CW-gap*(cols-1))/cols, fh=fw*0.78, ch=fh+12;
         com.forEach((im,i)=>{ const col=i%cols; if(col===0){ if(i) y+=ch+3; precisa(ch); }
@@ -802,8 +817,8 @@ async function gerarPdfPrevio(){
     }
 
     // condições: custo por ha de cada área
-    y+=4; junto(rs.linhas.length+1,27+11); h1(`${n+1}. Condições`);
-    junto(rs.linhas.length+1,27); h2("Total do orçamento");
+    y+=4; if(aj.fim&&y>=PG_MIN) novaPagina(); junto(rs.linhas.length+1,27+11); h1(`${n+1}. Condições`);
+    h2("Total do orçamento");
     caixas([["Área total",fmtHa(rs.ha)+" ha"],["Custo médio por hectare",rs.medio!=null&&rs.total!=null?brl(rs.medio)+"/ha":"—"],["Investimento total",totTxt,true]]);
     tabela({head:[["Perfil de área / pasto",R("Tamanho (ha)"),R("Custo por ha"),R("Total")]],
       body:rs.linhas.map(l=>[l.nome,l.ha?fmtHa(l.ha):"—",custoTxt(l.rec),R(l.total!=null?brl(l.total):"—")]),
@@ -813,7 +828,7 @@ async function gerarPdfPrevio(){
     para("Orçamento prévio, feito sem levantamento de campo. Doses e custos podem mudar depois da visita técnica.",8.5,MUT,"italic");
     [["Validade da proposta",pv.validade],["Condição de pagamento",pv.pagamento]].filter(r=>r[1]).forEach(([k,v])=>para(`${k}: ${v}`,9.5));
     if(pv.obsCom) para(pv.obsCom,9.5);
-    { const v=volumesPrevio(perfis); if(v.itens.length){ junto(v.itens.length+1); h2("Volume total por produto");
+    { const v=volumesPrevio(perfis); if(v.itens.length){ if(aj.meio&&y>=PG_MIN) novaPagina(); junto(v.itens.length+1); h2("Volume total por produto");
         const arr=v.itens.some(i=>i.emb);
         tabela({head:[["Produto",R("Embalagem"),R(arr?"Volume total*":"Volume total")]],body:v.itens.map(i=>[i.produto,i.emb?fmtEmb(i.emb,i.unidade):"—",`${i.emb?fmtN(i.volArr,i.volArr%1?1:0):fmtN(i.volume,1)} ${i.unidade}${i.emb?"*":""}`]),columnStyles:{1:{halign:"right",cellWidth:30},2:{halign:"right",cellWidth:40}}});
         if(arr) para("* Volumes arredondados para cima em embalagens inteiras (embalagem maior de cada produto).",7.8,MUT);
@@ -821,15 +836,16 @@ async function gerarPdfPrevio(){
     if(pv.mostrarPrecos){ const ps=[]; perfis.forEach(p=>p.rec.itens.filter(i=>i.produto&&dec(i.dose)).forEach(i=>{ if(!ps.some(x=>x[0]===i.produto)) ps.push([i.produto,uCompra(i.unidade||"L"),dec(pr[i.produto])]); }));
       junto(ps.length); h2("Preço dos produtos");
       tabela({head:[["Produto",R("Preço")]],body:ps.map(([p,u,v])=>[p,v?`${brl(v)}/${u}`:"—"]),columnStyles:{1:{halign:"right",cellWidth:62}}}); }
-    precisa(34); y+=14; doc.setDrawColor(...INK); doc.setLineWidth(.3); doc.line(M,y,M+75,y);
+    precisa(44); y+=14; doc.setDrawColor(...INK); doc.setLineWidth(.3); doc.line(M,y,M+75,y);
     doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(cfg.responsavel||"Responsável técnico",M,y+5);
     doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.setTextColor(...MUT); doc.text([cfg.empresa||"",[cfg.telefone,cfg.email].filter(Boolean).join(" · ")].filter(Boolean),M,y+9.5);
     { const X2=W-M-75; doc.setDrawColor(...INK); doc.line(X2,y,W-M,y);
       doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(doc.splitTextToSize(c.nome||"Cliente",75)[0],X2,y+5);
       doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.setTextColor(...MUT); doc.text("Cliente - de acordo",X2,y+9.5); }
     y+=18; para("Este orçamento não substitui o receituário agronômico. Leia atentamente o rótulo e a bula dos produtos e siga as instruções de uso. Preços e condições sujeitos a confirmação no fechamento do pedido.",7.5,MUT);
-    const tot=doc.getNumberOfPages();
+    marca(); const tot=doc.getNumberOfPages();
     for(let i=1;i<=tot;i++){ doc.setPage(i); doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(...MUT); doc.text(`${cfg.empresa||""}`,M,290); doc.text(`Página ${i} de ${tot}`,W-M,290,{align:"right"}); }
+    return {doc,tot,fim}; });
 
     const nome=`Orcamento_previo_${(c.nome||"cliente").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Za-z0-9]+/g,"_")}_${(pv.safra||"").replace(/\D+/g,"-")}.pdf`;
     const blob=doc.output("blob"); S.lastPdf={nome,blob};
@@ -1018,7 +1034,8 @@ async function gerarFichaPdf(){
   const clima=await climaFazendas(c,lst.map(x=>x.f));
   S.gerando="Montando a ficha…"; bar();
   try{
-    const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
+    const {jsPDF}=window.jspdf;
+    const {doc,tot}=await pdfSemVazio(async aj=>{ const doc=new jsPDF({unit:"mm",format:"a4"}), fim=[];
     const W=210,M=10,CW=W-2*M, BLUE=[20,83,45], INK=[24,32,26], MUT=[93,106,96], GREEN=[61,122,46], LINE=[190,198,187], SOFT=[234,238,232];
     const logo=window.LOGO_PNG||document.getElementById("logo").src; const LW=32, LH=LW*200/670;
     const titulo=`FICHA DE ACOMPANHAMENTO DE APLICAÇÃO – ${eq.toUpperCase()}`;
@@ -1027,10 +1044,11 @@ async function gerarFichaPdf(){
       doc.addImage(logo,"PNG",M,6,LW,LH); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...BLUE); doc.text(titulo,W-M,10.5,{align:"right"});
       doc.setFont("helvetica","normal"); doc.setFontSize(8); doc.setTextColor(...MUT); doc.text([c.nome||"",[c.municipio,c.uf].filter(Boolean).join(" / ")].filter(Boolean).join(" · "),W-M,15,{align:"right"});
       doc.setDrawColor(...BLUE); doc.setLineWidth(.4); doc.line(M,18,W-M,18); };
-    const novaPagina=()=>{ doc.addPage(); header(); y=22; };
+    const marca=(at=y)=>{ const i=doc.internal.getCurrentPageInfo().pageNumber-1; fim[i]=Math.max(fim[i]||0,at); }; // até onde cada página foi preenchida
+    const novaPagina=()=>{ marca(); doc.addPage(); header(); y=22; };
     const precisa=h=>{ if(y+h>284) novaPagina(); };
-    const base={theme:"grid",margin:{left:M,right:M,top:22,bottom:12},styles:{font:"helvetica",fontSize:7.8,cellPadding:1.2,textColor:INK,lineColor:LINE,lineWidth:.2,overflow:"linebreak",valign:"middle"},
-      headStyles:{fillColor:BLUE,textColor:255,fontStyle:"bold",fontSize:7.5},didDrawPage:()=>header()};
+    const base={theme:"grid",rowPageBreak:"avoid",margin:{left:M,right:M,top:22,bottom:12},styles:{font:"helvetica",fontSize:7.8,cellPadding:1.2*aj.k,textColor:INK,lineColor:LINE,lineWidth:.2,overflow:"linebreak",valign:"middle"},
+      headStyles:{fillColor:BLUE,textColor:255,fontStyle:"bold",fontSize:7.5},didDrawPage:h=>{ header(); marca(h.cursor.y); }};
     const tabela=o=>{ doc.autoTable({...base,startY:y,...o,styles:{...base.styles,...(o.styles||{})},headStyles:{...base.headStyles,...(o.headStyles||{})}}); y=doc.lastAutoTable.finalY+4; };
     const tit=t=>{ precisa(14); doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(...BLUE); doc.text(t,M,y+3.5); y+=5.5; };
     const R=t=>({content:t,styles:{halign:"right"}});
@@ -1079,13 +1097,15 @@ async function gerarFichaPdf(){
     if(d.obs){ precisa(10); doc.setFont("helvetica","bold"); doc.setFontSize(8); doc.setTextColor(...INK); doc.text("Observações:",M,y+3); doc.setFont("helvetica","normal"); const ls=doc.splitTextToSize(d.obs,CW-22); doc.text(ls,M+20,y+3); y+=ls.length*3.6+3; }
     // 5) registros a campo
     const plano=[]; lst.forEach(({f,k})=>{ for(let i=0;i<(k.nT||0);i++) plano.push({nome:f.nome,vol:(i===k.nT-1&&k.ult)?k.ult:k.T}); });
-    const rowH=6.6, HEAD=12, ASS=19; // altura da linha, do cabeçalho da tabela e do bloco de assinaturas
+    const rowH=6.6*Math.max(.85,Math.min(1.1,aj.k)), HEAD=12, ASS=19; // altura da linha, do cabeçalho da tabela e do bloco de assinaturas
     const cabe=(reserva)=>Math.floor((284-y-6-HEAD-reserva)/rowH);   // linhas que cabem no resto da página
     const linhas=(min,reserva)=>{ let n=cabe(reserva); if(n<6){ novaPagina(); n=cabe(reserva); } return n<min?min:n; };
     const hl={fontSize:7,halign:"center",valign:"middle"};
     const regBody=n=>Array.from({length:n},(_,i)=>{ const p=plano[i]; return [String(i+1),p?p.nome:"",p?fmtN(p.vol,0):""]; });
     const MAXREG=50; // no máximo 50 linhas de anotação na ficha, somando todas as tabelas de registro (pedido do Nery, 12/12/2026)
-    let nReg;
+    let nReg; if(aj.fim&&y>=PG_MIN) novaPagina();
+    // registro que passa para outra página: completa essa página com linhas em branco (até o limite de linhas)
+    const nCheio=r=>{ const c1=cabe(0); return plano.length>cabe(r)&&c1>=6?c1+Math.floor((284-22-HEAD-r)/rowH):0; };
     if(eq==="Drone"){
       nReg=Math.min(Math.max(plano.length,linhas(6,0)),MAXREG-15); tit("REGISTRO DAS CALDAS (MISTURADOR)");
       tabela({head:[["Calda","Pasto","Volume (L)","Data","Hora início","pH","Misturador ligado?","Uso total da calda?","Área aplicada (ha)","Obs."]],
@@ -1095,7 +1115,7 @@ async function gerarFichaPdf(){
       tabela({head:[["Voo","Calda","Data","Horário","Altura (m)","Velocidade (km/h)","Temp. (°C) < 30","Umidade (%) > 60","Vento (km/h) 2–10","Área (ha)"]],
         body:Array.from({length:nV},(_,i)=>[String(i+1),"","","","","","","","",""]),headStyles:hl,styles:{minCellHeight:rowH},columnStyles:{0:{cellWidth:10,halign:"center"}}});
     } else {
-      nReg=Math.min(Math.max(plano.length,linhas(6,ASS+(plano.length>MAXREG?5:0))),MAXREG); tit(`REGISTRO DE APLICAÇÃO (POR ${E.un.toUpperCase()})`);
+      { const rs=ASS+(plano.length>MAXREG?5:0), l=linhas(6,rs); nReg=Math.min(Math.max(plano.length,l,nCheio(rs)),MAXREG); } tit(`REGISTRO DE APLICAÇÃO (POR ${E.un.toUpperCase()})`);
       tabela({head:[[E.Un,"Pasto","Volume (L)","Data","Hora início","pH","Temp. (°C) < 30","Umidade (%) > 60","Vento (km/h) 2–10","Área aplicada (ha)","Obs."]],
         body:regBody(nReg).map(r=>[r[0],r[1],r[2],"","","","","","","",""]),headStyles:hl,styles:{minCellHeight:rowH,fontSize:7.3},
         columnStyles:{0:{cellWidth:11,halign:"center"},1:{cellWidth:28},2:{cellWidth:14,halign:"center"},3:{cellWidth:15},4:{cellWidth:14},5:{cellWidth:10}}});
@@ -1103,14 +1123,15 @@ async function gerarFichaPdf(){
     if(plano.length>nReg){ doc.setFontSize(7); doc.setTextColor(...MUT); doc.text(`Previstas ${plano.length} ${E.un}s: continue no verso ou em outra folha.`,M,y); y+=4; }
     // 6) assinaturas
     precisa(ASS); y+=8; doc.setDrawColor(...INK); doc.setLineWidth(.3);
-    [[M,"Responsável técnico"+(cfg.responsavel?": "+cfg.responsavel:"")],[M+CW/2+5,E.oper+(d.operador?": "+d.operador:"")]].forEach(([x,t])=>{ doc.line(x,y,x+CW/2-5,y); doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(...MUT); doc.text(t,x,y+3.5); });
+    [[M,"Responsável técnico"+(cfg.responsavel?": "+cfg.responsavel:"")],[M+CW/2+5,E.oper+(d.operador?": "+d.operador:"")]].forEach(([x,t])=>{ doc.line(x,y,x+CW/2-5,y); doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(...MUT); doc.text(t,x,y+3.5); }); marca(y+4);
     const tp=doc.getNumberOfPages();
     for(let i=1;i<=tp;i++){ doc.setPage(i); doc.setFont("helvetica","normal"); doc.setFontSize(7); doc.setTextColor(...MUT); doc.text("Siga sempre o rótulo e a bula dos produtos. Use EPI.",M,292); doc.text(`Página ${i} de ${tp}`,W-M,292,{align:"right"}); }
+    return {doc,tot:tp,fim}; });
     const nome=`Ficha_campo_${(c.nome||"cliente").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Za-z0-9]+/g,"_")}_${(d.data||today()).replace(/\D+/g,"-")}.pdf`;
     const blob=doc.output("blob"); S.lastPdf={nome,blob};
     if(!downloads){ toast("Download não disponível nesta visualização."); return; }
     S.gerando="Confirme o download…"; bar();
-    try{ await downloads.save({filename:nome,data:blob}); toast(`Ficha salva (${tp} página${tp>1?"s":""})`); }
+    try{ await downloads.save({filename:nome,data:blob}); toast(`Ficha salva (${tot} página${tot>1?"s":""})`); }
     catch(e){ if(e?.code!=="declined") toast("Não foi possível salvar o PDF: "+(e?.message||e?.code||"erro")); }
   }catch(e){ console.error(e); toast("Erro ao gerar a ficha: "+(e?.message||"desconhecido")); }
   finally{ S.gerando=null; bar(); }
@@ -1384,12 +1405,13 @@ async function gerarPdf(){
   if(S.dirty) await salvarProposta(true);
   let clima=[], semClima=false; if(d.clima){ S.gerando="Consultando as chuvas…"; bar(); const fz=await climaFazendas(c,lista.map(fonteProp)); clima=fz.filter(z=>z.r); semClima=!fz.length||fz.some(z=>z.ct&&!z.r); } // na proposta só entram as fazendas com dados
   S.gerando="Preparando mapas e fotos…"; bar();
+  const foto=memoFoto(), pr=d.precos||{}, rs=resumo(lista,pr);
   try{
-    const {jsPDF}=window.jspdf; const doc=new jsPDF({unit:"mm",format:"a4"});
+    const {jsPDF}=window.jspdf;
+    const {doc,tot}=await pdfSemVazio(async aj=>{ const doc=new jsPDF({unit:"mm",format:"a4"}), fim=[];
     const W=210,M=14,CW=W-2*M, BLUE=[20,83,45], INK=[24,32,26], MUT=[93,106,96], GREEN=[61,122,46], LINE=[213,219,210];
     const logo=window.LOGO_PNG||document.getElementById("logo").src; const LW=40, LH=LW*200/670;
-    const pr=d.precos||{}; const rs=resumo(lista,pr);
-    const titulo="Recomendação Técnica e Proposta Comercial";
+        const titulo="Recomendação Técnica e Proposta Comercial";
     let y=0;
     const feitos=new Set();
     const header=()=>{ const pg=doc.internal.getCurrentPageInfo().pageNumber; if(feitos.has(pg)) return; feitos.add(pg); doc.addImage(logo,"PNG",M,9,LW,LH); doc.setFont("helvetica","normal"); doc.setFontSize(8); doc.setTextColor(...MUT);
@@ -1397,17 +1419,21 @@ async function gerarPdf(){
         try{ doc.addImage(cfg.logo,"PNG",W-M-lw,9.5+(bh-lh)/2,lw,lh); doc.text(`${c.nome||""} · Safra ${d.safra}`,W-M-lw-4,16,{align:"right"}); }
         catch(e){ doc.text([cfg.empresa||"", `${c.nome||""} · Safra ${d.safra}`],W-M,12,{align:"right"}); } }
       else doc.text([cfg.empresa||"", `${c.nome||""} · Safra ${d.safra}`],W-M,12,{align:"right"}); doc.setDrawColor(...LINE); doc.setLineWidth(.3); doc.line(M,21,W-M,21); };
-    const novaPagina=()=>{ doc.addPage(); header(); y=28; };
+    const marca=(at=y)=>{ const i=doc.internal.getCurrentPageInfo().pageNumber-1; fim[i]=Math.max(fim[i]||0,at); }; // até onde cada página foi preenchida
+    const novaPagina=()=>{ marca(); doc.addPage(); header(); y=28; };
     const precisa=h=>{ if(y+h>280) novaPagina(); };
     // mantém título + tabela juntos: se a tabela cabe numa página, só começa onde ela cabe inteira
-    const junto=(linhas,extra=0)=>{ const h=extra+9+(linhas+1)*8; precisa(h<=245?h:extra+40); };
+    // (com a página ainda quase vazia não pula: a tabela começa ali e continua na próxima)
+    const junto=(linhas,extra=0)=>{ const h=extra+9+(linhas+1)*8; precisa(h<=245&&y>=PG_MIN?h:Math.min(h,extra+40)); };
     const h1=(t)=>{ precisa(16); doc.setFont("helvetica","bold"); doc.setFontSize(14); doc.setTextColor(...BLUE); doc.text(t,M,y+6); y+=11; };
+    // seção nova: começa em outra página só quando a atual já está bem preenchida; senão continua nela
+    const secao=(t,h)=>{ if(y>=150||(y>=PG_MIN&&y+11+h>279)) novaPagina(); else if(y>30) y+=4; h1(t); };
     const para=(t,size=9.5,color=INK,style="normal")=>{ if(!t) return; doc.setFont("helvetica",style); doc.setFontSize(size); doc.setTextColor(...color);
       const ls=doc.splitTextToSize(String(t),CW); ls.forEach(l=>{ precisa(5); doc.text(l,M,y+4); y+=size*0.42+0.6; }); y+=1.5; };
-    const tabela=(opts)=>{ doc.autoTable({startY:y,margin:{left:M,right:M,top:28,bottom:18},theme:"grid",
-        styles:{font:"helvetica",fontSize:8.5,cellPadding:1.8,textColor:INK,lineColor:LINE,lineWidth:.2,overflow:"linebreak"},
+    const tabela=(opts)=>{ doc.autoTable({startY:y,margin:{left:M,right:M,top:28,bottom:18},theme:"grid",rowPageBreak:"avoid",showFoot:"lastPage",
+        styles:{font:"helvetica",fontSize:8.5,cellPadding:1.8*aj.k,textColor:INK,lineColor:LINE,lineWidth:.2,overflow:"linebreak"},
         headStyles:{fillColor:BLUE,textColor:255,fontStyle:"bold"},footStyles:{fillColor:[234,238,232],textColor:INK,fontStyle:"bold"},
-        alternateRowStyles:{fillColor:[247,249,246]},didDrawPage:()=>{ if(doc.internal.getCurrentPageInfo().pageNumber>1) header(); },...opts}); y=doc.lastAutoTable.finalY+6; };
+        alternateRowStyles:{fillColor:[247,249,246]},didDrawPage:h=>{ if(doc.internal.getCurrentPageInfo().pageNumber>1) header(); marca(h.cursor.y); },...opts}); y=doc.lastAutoTable.finalY+6*aj.k; };
 
     // capa
     header(); y=30;
@@ -1427,25 +1453,27 @@ async function gerarPdf(){
     if(d.obsTec){ h1("Considerações técnicas"); para(d.obsTec); }
 
     // 1. diagnóstico
-    h1("1. Diagnóstico de campo");
+    precisa(48); h1("1. Diagnóstico de campo");
     tabela({head:[["Pasto","Área (ha)","Capim","Plantas daninhas","Expectativa de controle"]],
       body:lista.map(p=>[p.nome,fmtHa(p.areaHa),p.capim||"-",(p.daninhas||[]).map(w=>w.nome.split(" | ")[0]).join(", ")||"-",p.rec?.expectativa||"-"]),
       columnStyles:{0:{cellWidth:36},1:{halign:"right",cellWidth:16},2:{cellWidth:32},4:{cellWidth:40}}});
 
     // 2. recomendação por pasto
-    novaPagina(); h1("2. Recomendação técnica por pasto");
+    const mapas=new Map(lista.map(p=>[p,mapaPng(areasDe(p).map(a=>a.poligono))]));
+    const alturaPasto=(p,mapa)=>{ const twE=mapa?CW-61:CW; doc.setFont("helvetica","normal"); doc.setFontSize(8.8);
+      const kvE=[p.capim,p.condicao,p.modalidade,p.rec?.vazao?"x":"",p.rec?.porBomba?"x":"",p.rec?.expectativa,[p.riscoGC,p.riscoGCNota].filter(Boolean).join(" - "),[p.rocada,p.rocadaNota].filter(Boolean).join(" - "),(p.daninhas||[]).map(daninhaTxt).join("; "),fmtDate(p.dataVisita)].filter(Boolean)
+        .reduce((s,v)=>s+doc.splitTextToSize(String(v),twE-24).length*3.8+1.2,0);
+      const nIt=(p.rec?.itens||[]).filter(i=>i.produto&&dec(i.dose)).length, lin=3.6+3.6*aj.k;
+      const paraH=t=>t?doc.splitTextToSize(String(t),CW).length*(8.8*0.42+0.6)+1.5:0;
+      const topo=11+Math.max(kvE,mapa?47:0)+2;
+      return {min:topo+3*lin,bloco:topo+(nIt+2)*lin+6*aj.k+paraH(p.rec?.obs&&("Observação técnica: "+p.rec.obs))+paraH(p.obs&&("Observações de campo: "+p.obs))}; };
+    secao("2. Recomendação técnica por pasto",alturaPasto(lista[0],mapas.get(lista[0])).bloco);
     let n=0;
     for(const p of lista){
       n++; S.gerando=`Montando pasto ${n} de ${lista.length}…`; bar();
-      const areas=areasDe(p); const mapa=mapaPng(areas.map(a=>a.poligono));
-      { // mantém cabeçalho, dados, tabela de recomendação e observações do pasto na mesma página
-        const twE=mapa?CW-61:CW; doc.setFontSize(8.8);
-        const kvE=[p.capim,p.condicao,p.modalidade,p.rec?.vazao?"x":"",p.rec?.porBomba?"x":"",p.rec?.expectativa,[p.riscoGC,p.riscoGCNota].filter(Boolean).join(" - "),[p.rocada,p.rocadaNota].filter(Boolean).join(" - "),(p.daninhas||[]).map(daninhaTxt).join("; "),fmtDate(p.dataVisita)].filter(Boolean)
-          .reduce((s,v)=>s+doc.splitTextToSize(String(v),twE-24).length*3.8+1.2,0);
-        const nIt=(p.rec?.itens||[]).filter(i=>i.produto&&dec(i.dose)).length;
-        const paraH=t=>t?doc.splitTextToSize(String(t),CW).length*(8.8*0.42+0.6)+1.5:0;
-        const bloco=11+Math.max(kvE,mapa?47:0)+2+(nIt+2)*7.2+6+paraH(p.rec?.obs&&("Observação técnica: "+p.rec.obs))+paraH(p.obs&&("Observações de campo: "+p.obs));
-        if(y>40 && y+bloco>279) novaPagina(); else precisa(mapa?62:40); }
+      const areas=areasDe(p); const mapa=mapas.get(p);
+      // mantém cabeçalho, dados, tabela de recomendação e observações do pasto na mesma página; com a página ainda quase vazia (ou logo após o título), segue nela
+      { const {bloco,min}=alturaPasto(p,mapa); precisa(n>1&&y>=PG_MIN&&bloco<=251?bloco+1:min); }
       doc.setFillColor(...GREEN); doc.rect(M,y,1.2,7,"F");
       doc.setFont("helvetica","bold"); doc.setFontSize(11.5); doc.setTextColor(...INK); doc.text(`${p.fazenda?p.fazenda+" - ":""}${p.nome}`,M+4,y+5.2);
       doc.setFont("helvetica","normal"); doc.setFontSize(9.5); doc.setTextColor(...MUT); doc.text(`${fmtHa(p.areaHa)} ha`,W-M,y+5.2,{align:"right"}); y+=11;
@@ -1465,7 +1493,7 @@ async function gerarPdf(){
         columnStyles:{1:{halign:"right"},2:{halign:"right"},3:{halign:"right"}}});
       if(p.rec?.obs){ para("Observação técnica: "+p.rec.obs,8.8); }
       if(p.obs){ para("Observações de campo: "+p.obs,8.8,MUT); }
-      { const dn=[]; for(const w of (p.daninhas||[]).filter(w=>w.nome)){ const f=fotoDn(w.nome); if(f){ const im=await fotoJpeg(f.foto); if(im) dn.push({nome:w.nome.split(" | ")[0],cientifico:f.cientifico,...im}); } }
+      { const dn=[]; for(const w of (p.daninhas||[]).filter(w=>w.nome)){ const f=fotoDn(w.nome); if(f){ const im=await foto(f.foto); if(im) dn.push({nome:w.nome.split(" | ")[0],cientifico:f.cientifico,...im}); } }
         if(dn.length){ const cols=6, gap=3, fw=(CW-gap*(cols-1))/cols, fh=fw*0.78, ch=fh+8;
           dn.forEach((im,i)=>{ const col=i%cols; if(col===0){ if(i) y+=ch+2; precisa(ch); }
             const x=M+col*(fw+gap); const r=Math.min(fw/im.w,fh/im.h), iw=im.w*r, ih=im.h*r;
@@ -1474,7 +1502,7 @@ async function gerarPdf(){
             if(im.cientifico){ doc.setFont("helvetica","italic"); doc.setFontSize(6.2); doc.setTextColor(...MUT); doc.text(doc.splitTextToSize(im.cientifico,fw)[0],x,y+fh+6.2); } });
           y+=ch+4; } }
       const fotos=(p.fotos||[]).slice(0,3);
-      if(fotos.length){ const imgs=[]; for(const f of fotos){ const im=await fotoJpeg(f.url); if(im) imgs.push({...im,legenda:f.legenda}); }
+      if(fotos.length){ const imgs=[]; for(const f of fotos){ const im=await foto(f.url); if(im) imgs.push({...im,legenda:f.legenda}); }
         if(imgs.length){ const fw=(CW-8)/3, fh=fw*0.75; precisa(fh+9);
           imgs.forEach((im,i)=>{ const x=M+i*(fw+4); const r=Math.min(fw/im.w,fh/im.h); const iw=im.w*r, ih=im.h*r;
             doc.setFillColor(240,242,238); doc.rect(x,y,fw,fh,"F"); doc.addImage(im.data,"JPEG",x+(fw-iw)/2,y+(fh-ih)/2,iw,ih);
@@ -1484,13 +1512,14 @@ async function gerarPdf(){
     }
 
     // 3. proposta comercial
-    novaPagina(); h1("3. Proposta comercial");
+    if(aj.meio&&y>=PG_MIN) novaPagina();
+    secao("3. Proposta comercial",lista.length<=20?27+(lista.length+2)*9:90);
     caixas([[["Investimento total",brl(rs.total),true],["Custo médio por hectare",brl(rs.medio)+"/ha",true],["Área total",fmtHa(rs.ha)+" ha"]]]);
     tabela({head:[["Fazenda / pasto","Área (ha)","Modalidade","Custo R$/ha","Total"]],
       body:lista.map(p=>[`${p.fazenda?p.fazenda+" - ":""}${p.nome}`,fmtHa(p.areaHa),[p.modalidade||"-",p.rec?.vazao?fmtDose(p.rec.vazao)+" L/ha":""].filter(Boolean).join(" · "),custoHaTxt(p.rec,pr),semEstimativa(p.rec)?"—":brl(recCusto(p.rec,pr)*(+p.areaHa||0))]),
       foot:[["Total",{content:fmtHa(rs.ha),styles:{halign:"right"}},"",{content:brl(rs.medio),styles:{halign:"right"}},{content:brl(rs.total),styles:{halign:"right"}}]],
       columnStyles:{1:{halign:"right",cellWidth:19},2:{cellWidth:31},3:{halign:"right",cellWidth:27},4:{halign:"right",cellWidth:33}}});
-    junto(rs.itens.length+2); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text("Resumo de produtos",M,y+4); y+=7;
+    if(aj.fim&&y>=PG_MIN) novaPagina(); junto(rs.itens.length+2); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text("Resumo de produtos",M,y+4); y+=7;
     { const arr=rs.itens.some(i=>i.emb); const totArr=rs.itens.reduce((t,i)=>t+i.volArr*i.preco,0); const Rt=t=>({content:t,styles:{halign:"right"}});
       tabela({head:[["Produto",Rt("Embalagem"),Rt(arr?"Volume total*":"Volume total"),Rt("Preço unitário"),Rt("Total")]],
         body:rs.itens.map(i=>[i.produto,i.emb?fmtEmb(i.emb,i.unidade):"—",`${i.emb?fmtN(i.volArr,i.volArr%1?1:0):fmtN(i.volume,1)} ${i.unidade}${i.emb?"*":""}`,`${brl(i.preco)}/${i.unidade}`,brl(i.volArr*i.preco)]),
@@ -1500,7 +1529,7 @@ async function gerarPdf(){
     const cond=[["Validade da proposta",d.validade],["Condição de pagamento",d.pagamento]].filter(r=>r[1]);
     if(cond.length||d.obsCom){ precisa(14); doc.setFont("helvetica","bold"); doc.setFontSize(10.5); doc.setTextColor(...INK); doc.text("Condições",M,y+4); y+=8;
       cond.forEach(([k,v])=>para(`${k}: ${v}`,9.5)); if(d.obsCom) para(d.obsCom,9.5); }
-    precisa(34); y+=14; doc.setDrawColor(...INK); doc.setLineWidth(.3); doc.line(M,y,M+75,y);
+    precisa(44); y+=14; doc.setDrawColor(...INK); doc.setLineWidth(.3); doc.line(M,y,M+75,y);
     doc.setFont("helvetica","bold"); doc.setFontSize(9.5); doc.setTextColor(...INK); doc.text(cfg.responsavel||"Responsável técnico",M,y+5);
     doc.setFont("helvetica","normal"); doc.setFontSize(8.5); doc.setTextColor(...MUT); doc.text([cfg.empresa||"",[cfg.telefone,cfg.email].filter(Boolean).join(" · ")].filter(Boolean),M,y+9.5);
     { const X2=W-M-75; doc.setDrawColor(...INK); doc.line(X2,y,W-M,y);
@@ -1509,9 +1538,10 @@ async function gerarPdf(){
     y+=18; para("Esta recomendação técnica não substitui o receituário agronômico. Leia atentamente o rótulo e a bula dos produtos e siga as instruções de uso. Preços e condições sujeitos a confirmação no fechamento do pedido.",7.5,MUT);
 
     // rodapé
-    const tot=doc.getNumberOfPages();
+    marca(); const tot=doc.getNumberOfPages();
     for(let i=1;i<=tot;i++){ doc.setPage(i); doc.setFont("helvetica","normal"); doc.setFontSize(7.5); doc.setTextColor(...MUT);
       doc.text(`${cfg.empresa||""}`,M,290); doc.text(`Página ${i} de ${tot}`,W-M,290,{align:"right"}); }
+    return {doc,tot,fim}; });
 
     const nome=`Recomendacao_${(c.nome||"cliente").normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[^A-Za-z0-9]+/g,"_")}_${(d.safra||"").replace(/\D+/g,"-")}.pdf`;
     const blob=doc.output("blob");
